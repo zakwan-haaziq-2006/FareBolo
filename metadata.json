@@ -1,0 +1,6 @@
+{
+  "name": "Melvisharam Auto — Motion Splash Prototype",
+  "description": "Mobile-first Screen 1 motion splash prototype for a hyperlocal auto-rickshaw ride-bidding app in Melvisharam.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

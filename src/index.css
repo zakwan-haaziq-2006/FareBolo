@@ -1,0 +1,472 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-auth: "Google Sans Flex", "Google Sans", "Noto Sans Tamil", "Plus Jakarta Sans", -apple-system, sans-serif;
+  --color-splash-amber: #e2a83d;
+  --color-splash-amber-bright: #f0c25e;
+  --color-splash-amber-deep: #cc8f20;
+  --color-amber-tint: #fdf3dc;
+  --color-amber-ink: #9e680a;
+  --color-ink-navy: #0f1c2d;
+  --color-ink-navy-soft: #1b2c43;
+  --color-surface-light: #ffffff;
+  --color-surface-warm: #faf7f0;
+  --color-line-warm: #e6e0d4;
+  --color-muted-ink: #5d6673;
+  --color-studio-bg: #10141c;
+  --color-studio-line: rgba(244, 248, 252, 0.09);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    background-color: var(--color-splash-amber);
+    color: var(--color-ink-navy);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  @media (min-width: 640px) {
+    html,
+    body,
+    #root {
+      background-color: var(--color-studio-bg);
+    }
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Warm golden-amber canvas matching the original brand pigment */
+.splash-canvas {
+  background-color: var(--color-splash-amber);
+  background-image:
+    radial-gradient(circle at 50% 34%, rgba(255, 228, 156, 0.62) 0%, rgba(226, 168, 61, 0) 58%),
+    radial-gradient(circle at 50% 106%, rgba(176, 114, 14, 0.34) 0%, rgba(226, 168, 61, 0) 50%);
+}
+
+@media (min-width: 640px) {
+  .studio-backdrop {
+    background-color: var(--color-studio-bg);
+    background-image:
+      radial-gradient(circle at 38% 48%, rgba(226, 168, 61, 0.14) 0%, rgba(16, 20, 28, 0) 46%),
+      radial-gradient(circle at 80% 20%, rgba(244, 248, 252, 0.03) 0%, rgba(16, 20, 28, 0) 42%);
+  }
+}
+
+/* Auto-rickshaw approaches from the distance and brakes cleanly to a halt */
+@keyframes autoDriveStop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -68px, 0) scale(0.12);
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(0, -48px, 0) scale(0.24);
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(0.94);
+  }
+  76% {
+    opacity: 1;
+    transform: translate3d(0, 6px, 0) scaleX(1.045) scaleY(0.945);
+  }
+  88% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scaleX(0.985) scaleY(1.018);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Contact ground shadow grows beneath the front tire as the auto approaches and stops */
+@keyframes roadShadowApproach {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -62px, 0) scaleX(0.14) scaleY(0.3);
+  }
+  18% {
+    opacity: 0.12;
+    transform: translate3d(0, -44px, 0) scaleX(0.26) scaleY(0.45);
+  }
+  62% {
+    opacity: 0.24;
+    transform: translate3d(0, -2px, 0) scaleX(0.92) scaleY(0.92);
+  }
+  76% {
+    opacity: 0.34;
+    transform: translate3d(0, 2px, 0) scaleX(1.1) scaleY(1.12);
+  }
+  88% {
+    opacity: 0.22;
+    transform: translate3d(0, 0, 0) scaleX(0.96) scaleY(0.96);
+  }
+  100% {
+    opacity: 0.24;
+    transform: translate3d(0, 0, 0) scaleX(1) scaleY(1);
+  }
+}
+
+/* Subtle perspective lane streaks fade softly behind the arriving auto */
+@keyframes laneSweepFade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scaleY(0.6);
+  }
+  26% {
+    opacity: 0.24;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  72% {
+    opacity: 0.12;
+    transform: translate3d(0, 6px, 0) scaleY(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scaleY(1.08);
+  }
+}
+
+/* App name FareBolo pops in right as the auto settles to a stop */
+@keyframes brandPopIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.84);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.045);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Short tagline glides gently up beneath FareBolo */
+@keyframes taglineFadeUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes progressSweep {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes reducedFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes handoffReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.anim-auto-drive {
+  transform-origin: 50% 92%;
+  animation: autoDriveStop 960ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-road-shadow {
+  transform-origin: 50% 50%;
+  animation: roadShadowApproach 960ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-lane-sweep {
+  transform-origin: 50% 0%;
+  animation: laneSweepFade 940ms ease-out both;
+}
+
+.anim-brand-pop {
+  transform-origin: 50% 60%;
+  animation: brandPopIn 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 920ms both;
+}
+
+.anim-tagline-up {
+  animation: taglineFadeUp 400ms cubic-bezier(0.16, 1, 0.3, 1) 1280ms both;
+}
+
+.anim-progress-sweep {
+  transform-origin: left center;
+  animation: progressSweep 2400ms linear both;
+}
+
+.anim-reduced-fade {
+  animation: reducedFade 280ms ease-out both;
+}
+
+@keyframes screenIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes otpShake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-7px, 0, 0);
+  }
+  40% {
+    transform: translate3d(7px, 0, 0);
+  }
+  60% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  80% {
+    transform: translate3d(4px, 0, 0);
+  }
+}
+
+@keyframes otpBoxPop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes checkCirclePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes checkRingPulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+
+@keyframes checkStrokeDraw {
+  0% {
+    stroke-dashoffset: 32;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.anim-handoff-reveal {
+  animation: handoffReveal 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-screen-in {
+  animation: screenIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-otp-shake {
+  animation: otpShake 320ms ease-in-out both;
+}
+
+.anim-otp-box-pop {
+  animation: otpBoxPop 340ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.anim-check-circle {
+  animation: checkCirclePop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.anim-check-ring {
+  animation: checkRingPulse 780ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+
+@keyframes gpsPulse {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.45;
+  }
+  70% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+@keyframes routeDraw {
+  from {
+    stroke-dashoffset: 380;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.anim-gps-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gpsPulse 2.1s ease-out infinite;
+}
+
+/* Subtle styling polish for Leaflet + OpenStreetMap inside FareBolo */
+.farebolo-map .leaflet-tile-pane {
+  filter: saturate(0.82) contrast(0.96) brightness(1.02);
+}
+
+.farebolo-map .leaflet-control-attribution {
+  font-size: 9px;
+  line-height: 1.2;
+  padding: 1px 5px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(4px);
+  color: #5c6572;
+  border-top-left-radius: 6px;
+}
+
+.farebolo-map .leaflet-control-attribution a {
+  color: #0f1c2d;
+  text-decoration: none;
+}
+
+.farebolo-gps-marker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+}
+
+.farebolo-gps-pulse {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: rgba(226, 168, 61, 0.35);
+  animation: gpsPulse 2.1s ease-out infinite;
+}
+
+.farebolo-gps-dot {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #0f1c2d;
+  border: 3px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 28, 45, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.farebolo-gps-dot::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #e2a83d;
+}
+
+.farebolo-drop-pin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.anim-route-draw {
+  stroke-dasharray: 380;
+  animation: routeDraw 550ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-check-stroke {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  animation: checkStrokeDraw 360ms cubic-bezier(0.65, 0, 0.35, 1) 200ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-auto-drive,
+  .anim-brand-pop,
+  .anim-tagline-up,
+  .anim-handoff-reveal,
+  .anim-screen-in,
+  .anim-check-circle {
+    animation: reducedFade 260ms ease-out both;
+  }
+
+  .anim-otp-shake,
+  .anim-otp-box-pop,
+  .anim-check-ring,
+  .anim-gps-pulse,
+  .anim-route-draw {
+    animation: none;
+  }
+
+  .anim-check-stroke {
+    stroke-dashoffset: 0;
+    animation: none;
+  }
+
+  .anim-lane-sweep {
+    display: none;
+  }
+
+  .anim-road-shadow {
+    opacity: 0.2;
+    animation: reducedFade 260ms ease-out both;
+  }
+}

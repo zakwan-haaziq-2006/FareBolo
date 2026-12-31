@@ -39,7 +39,7 @@ export function ProfileSetupScreen({
   const [name, setName] = useState(initialProfile?.name ?? '');
   const [alternatePhone, setAlternatePhone] = useState(initialProfile?.alternatePhone ?? '');
   const [email, setEmail] = useState(initialProfile?.email ?? '');
-  const [language, setLanguage] = useState<PreferredLanguage>(initialProfile?.language ?? 'en');
+  const [language] = useState<PreferredLanguage>('en');
   const [homeLandmark, setHomeLandmark] = useState(initialProfile?.homeLandmark ?? '');
   const [workLandmark, setWorkLandmark] = useState(initialProfile?.workLandmark ?? '');
   const [nameError, setNameError] = useState<string | null>(null);
@@ -191,40 +191,6 @@ export function ProfileSetupScreen({
                   <CheckCircle2 className="h-3 w-3 stroke-[2.3]" aria-hidden="true" />
                   Verified
                 </span>
-              </div>
-            </div>
-
-            <div>
-              <span className={labelBase}>Preferred language</span>
-              <div
-                role="radiogroup"
-                aria-label="Preferred language"
-                className="grid grid-cols-2 gap-1.5 rounded-[14px] border border-[#e6e0d4] bg-[#faf8f3] p-1"
-              >
-                {(
-                  [
-                    { id: 'en', label: 'English' },
-                    { id: 'ta', label: 'Tamil' },
-                  ] as const
-                ).map((opt) => {
-                  const active = language === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => setLanguage(opt.id)}
-                      className={`h-[38px] cursor-pointer rounded-[10px] text-[13.5px] font-medium transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f1c2d] ${
-                        active
-                          ? 'bg-[#0f1c2d] text-[#fcfaf4] shadow-[0_4px_10px_-4px_rgba(15,28,45,0.4)]'
-                          : 'text-[#5c6572] hover:text-[#0f1c2d]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
               </div>
             </div>
           </section>

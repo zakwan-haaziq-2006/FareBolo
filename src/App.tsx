@@ -587,12 +587,13 @@ export default function App() {
               )}
               {screen === 'dashboard' && (
                 <>
-                  <p className="font-semibold text-[#f4f8fc]">Customer Dashboard &amp; Live Bids</p>
+                  <p className="font-semibold text-[#f4f8fc]">Customer Ride Flow</p>
                   <p>
-                    Search a place or tap on the map, add an optional pickup note, then tap{' '}
-                    <span className="font-semibold text-[#e2a83d]">Find Autos</span> to watch live
-                    amount-only bid bubbles pop in. Zoom in on the cluster and tap any bubble to
-                    preview and confirm a driver.
+                    Set pickup &amp; destination, tap{' '}
+                    <span className="font-semibold text-[#e2a83d]">Find Autos</span>, pick an
+                    amount-only bid bubble, review the blue route &amp; confirm your driver, track
+                    live with the collapsible card (OTP only while arriving), then pay Cash/UPI and
+                    rate.
                   </p>
                 </>
               )}
@@ -605,12 +606,8 @@ export default function App() {
                         Welcome,{' '}
                         <span className="font-semibold text-[#f4f8fc]">
                           {customerProfile.name}
-                        </span>{' '}
-                        (
-                        <span className="font-semibold text-[#e2a83d]">
-                          {customerProfile.language === 'ta' ? 'Tamil' : 'English'}
                         </span>
-                        ).{' '}
+                        .{' '}
                       </>
                     ) : null}
                     Confirmed{' '}

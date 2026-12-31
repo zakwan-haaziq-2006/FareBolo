@@ -7,17 +7,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
+  AlertTriangle,
   ArrowLeft,
+  Banknote,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
+  Flag,
   Home as HomeIcon,
   LogOut,
   MapPin,
   Menu as MenuIcon,
   Navigation,
+  Phone,
+  QrCode,
   ReceiptText,
   RotateCcw,
+  Share2,
   ShieldCheck,
   Star,
   X,
@@ -55,7 +63,32 @@ export interface DriverBid {
   status: 'active' | 'withdrawn' | 'expired' | 'selected';
 }
 
-type RidePhase = 'idle' | 'bidding' | 'confirmed';
+type RidePhase = 'idle' | 'bidding' | 'review' | 'arriving' | 'in_progress' | 'completed';
+type PaymentMethod = 'cash' | 'upi';
+
+interface CompletedTrip {
+  id: string;
+  dateLabel: string;
+  fromName: string;
+  toName: string;
+  distanceKm: string;
+  durationMin: number;
+  driverName: string;
+  vehicleNumber: string;
+  farePaise: number;
+  paymentMethod: PaymentMethod;
+  rating: number | null;
+  tags: string[];
+  issueReported?: boolean;
+}
+
+const FEEDBACK_TAGS = ['Safe ride', 'On time', 'Polite driver', 'Clean auto'] as const;
+const CANCEL_REASONS = [
+  'Driver is taking too long',
+  'Change of plans',
+  'Entered wrong pickup',
+  'Booked another auto',
+] as const;
 
 const DEFAULT_CURRENT_LOCATION: PlaceOption = {
   id: 'gps-current',
@@ -435,16 +468,34 @@ export function CustomerDashboard({
   const [activeField, setActiveField] = useState<ActiveField>(null);
   const [pickupNote, setPickupNote] = useState('');
 
-  // Live bidding state (C7 + C8)
+  // Live bidding + ride lifecycle state (C7 -> C8 -> C9 -> C10/C11 -> C12)
   const [ridePhase, setRidePhase] = useState<RidePhase>('idle');
   const [biddingSession, setBiddingSession] = useState(0);
   const [bids, setBids] = useState<DriverBid[]>([]);
   const [selectedBidId, setSelectedBidId] = useState<string | null>(null);
+  const [reviewBid, setReviewBid] = useState<DriverBid | null>(null);
   const [confirmedBid, setConfirmedBid] = useState<DriverBid | null>(null);
+  const [rideOtp, setRideOtp] = useState<string | null>(null);
+  const [autoRouteCoords, setAutoRouteCoords] = useState<Array<[number, number]>>([]);
+  const [autoStepIndex, setAutoStepIndex] = useState(0);
+  const [isCardCollapsed, setIsCardCollapsed] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [cancelReason, setCancelReason] = useState<string>(CANCEL_REASONS[0]);
+  const [showSosConfirm, setShowSosConfirm] = useState(false);
   const [hasSearchWindowEnded, setHasSearchWindowEnded] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+
+  // Completed / Pay & Review state (C12 -> C13)
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [showReceipt, setShowReceipt] = useState(false);
+  const [reviewRating, setReviewRating] = useState<number>(0);
+  const [reviewTags, setReviewTags] = useState<string[]>([]);
+  const [reviewNote, setReviewNote] = useState('');
+  const [showIssueModal, setShowIssueModal] = useState(false);
+  const [issueText, setIssueText] = useState('');
+  const [issueSubmitted, setIssueSubmitted] = useState(false);
+  const [completedTrips, setCompletedTrips] = useState<CompletedTrip[]>([]);
 
   const [liveResults, setLiveResults] = useState<PlaceOption[]>([]);
   const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
@@ -550,7 +601,7 @@ export function CustomerDashboard({
         setSelectedBidId(null);
         return;
       }
-      if (ridePhaseRef.current === 'confirmed') {
+      if (ridePhaseRef.current !== 'idle') {
         return;
       }
 
@@ -670,10 +721,15 @@ export function CustomerDashboard({
     return () => controller.abort();
   }, [fromPlace, toPlace]);
 
-  // Sync pickup pin, drop pin, and road route polyline cleanly with state
+  // Sync pickup pin, drop pin, and road route polyline cleanly with state (idle / bidding / completed)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || activeTab !== 'home') return;
+
+    // During review, arriving, and in_progress a dedicated blue-track effect manages the route line
+    if (ridePhase === 'review' || ridePhase === 'arriving' || ridePhase === 'in_progress') {
+      return;
+    }
 
     if (pickupMarkerRef.current) {
       pickupMarkerRef.current.setLatLng([fromPlace.lat, fromPlace.lng]);
@@ -700,10 +756,12 @@ export function CustomerDashboard({
             [toPlace.lat, toPlace.lng],
           ];
 
-      if (routeGlowRef.current) routeGlowRef.current.setLatLngs(latlngs);
-      else {
+      if (routeGlowRef.current) {
+        routeGlowRef.current.setLatLngs(latlngs);
+        routeGlowRef.current.setStyle({ color: ridePhase === 'completed' ? '#1f9d55' : '#0f1c2d', opacity: 0.16 });
+      } else {
         routeGlowRef.current = L.polyline(latlngs, {
-          color: '#0f1c2d',
+          color: ridePhase === 'completed' ? '#1f9d55' : '#0f1c2d',
           weight: 8,
           opacity: 0.16,
           lineCap: 'round',
@@ -713,10 +771,14 @@ export function CustomerDashboard({
 
       if (routeLineRef.current) {
         routeLineRef.current.setLatLngs(latlngs);
-        routeLineRef.current.setStyle({ dashArray: isRealRoad ? '' : '7 7' });
+        routeLineRef.current.setStyle({
+          color: ridePhase === 'completed' ? '#1f9d55' : '#0f1c2d',
+          weight: 3.5,
+          dashArray: isRealRoad ? '' : '7 7',
+        });
       } else {
         routeLineRef.current = L.polyline(latlngs, {
-          color: '#0f1c2d',
+          color: ridePhase === 'completed' ? '#1f9d55' : '#0f1c2d',
           weight: 3.5,
           opacity: 0.94,
           dashArray: isRealRoad ? '' : '7 7',
@@ -725,12 +787,16 @@ export function CustomerDashboard({
         }).addTo(map);
       }
 
-      map.fitBounds(L.latLngBounds(latlngs), {
-        paddingTopLeft: [40, ridePhaseRef.current === 'idle' ? 148 : 112],
-        paddingBottomRight: [40, ridePhaseRef.current === 'idle' ? 210 : 148],
-        maxZoom: 17,
-        animate: true,
-      });
+      if (ridePhase === 'completed') {
+        map.flyTo([toPlace.lat, toPlace.lng], 16, { duration: 0.45 });
+      } else {
+        map.fitBounds(L.latLngBounds(latlngs), {
+          paddingTopLeft: [40, ridePhase === 'idle' ? 148 : 112],
+          paddingBottomRight: [40, ridePhase === 'idle' ? 210 : 148],
+          maxZoom: 17,
+          animate: true,
+        });
+      }
     } else {
       if (dropMarkerRef.current) {
         dropMarkerRef.current.remove();
@@ -746,7 +812,7 @@ export function CustomerDashboard({
       }
       map.flyTo([fromPlace.lat, fromPlace.lng], 15, { duration: 0.45 });
     }
-  }, [fromPlace, toPlace, realRoute, activeTab]);
+  }, [fromPlace, toPlace, realRoute, activeTab, ridePhase]);
 
   // Include user's saved landmarks from Basic Info when available
   const allPlaces = useMemo(() => {
@@ -1153,45 +1219,218 @@ export function CustomerDashboard({
     });
   }, [bids, lowestBidId, selectedBidId, ridePhase, activeTab, clearBidMarkers]);
 
-  // Show confirmed driver marker once user confirms a bid
+  // Fetch road-following blue route from selected auto -> pickup (for C9 review & C10 arriving)
+  const activeDriver = ridePhase === 'review' ? reviewBid : confirmedBid;
+
+  useEffect(() => {
+    if ((ridePhase !== 'review' && ridePhase !== 'arriving') || !activeDriver) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const fallbackCoords: Array<[number, number]> = Array.from({ length: 16 }, (_, idx) => {
+      const t = idx / 15;
+      return [
+        activeDriver.lat + (fromPlace.lat - activeDriver.lat) * t,
+        activeDriver.lng + (fromPlace.lng - activeDriver.lng) * t,
+      ];
+    });
+    setAutoRouteCoords(fallbackCoords);
+    setAutoStepIndex(0);
+
+    const url = `https://router.project-osrm.org/route/v1/driving/${activeDriver.lng},${activeDriver.lat};${fromPlace.lng},${fromPlace.lat}?overview=full&geometries=geojson`;
+
+    fetch(url, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('OSRM auto route failed'))))
+      .then((data) => {
+        const route = data?.routes?.[0];
+        if (!route?.geometry?.coordinates?.length) return;
+        const coords: Array<[number, number]> = route.geometry.coordinates.map(
+          ([lng, lat]: [number, number]) => [lat, lng],
+        );
+        setAutoRouteCoords(coords);
+        setAutoStepIndex(0);
+      })
+      .catch(() => {
+        // Keep interpolated fallbackCoords cleanly
+      });
+
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ridePhase, activeDriver?.id, fromPlace.lat, fromPlace.lng]);
+
+  // Set up trip route coords when transitioning to IN_PROGRESS (C11)
+  const activeTripRoute = useMemo<Array<[number, number]>>(() => {
+    if (ridePhase === 'in_progress') {
+      if (realRoute?.coords?.length) return realRoute.coords;
+      if (toPlace) {
+        return Array.from({ length: 20 }, (_, idx) => {
+          const t = idx / 19;
+          return [
+            fromPlace.lat + (toPlace.lat - fromPlace.lat) * t,
+            fromPlace.lng + (toPlace.lng - fromPlace.lng) * t,
+          ];
+        });
+      }
+      return [];
+    }
+    return autoRouteCoords;
+  }, [ridePhase, realRoute, toPlace, fromPlace, autoRouteCoords]);
+
+  // Continuously animate the auto marker step-by-step along the active blue route in arriving / in_progress
+  useEffect(() => {
+    if (ridePhase !== 'arriving' && ridePhase !== 'in_progress') return;
+    if (activeTripRoute.length < 2) return;
+
+    const total = activeTripRoute.length;
+    const stepMs = ridePhase === 'arriving' ? 650 : 750;
+    const timer = window.setInterval(() => {
+      setAutoStepIndex((prev) => {
+        if (prev >= total - 1) return total - 1;
+        return prev + 1;
+      });
+    }, stepMs);
+
+    return () => window.clearInterval(timer);
+  }, [ridePhase, activeTripRoute.length]);
+
+  // Render the blue track (#2563EB) + auto marker for C9 (review), C10 (arriving), and C11 (in_progress)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || activeTab !== 'home') return;
 
-    if (ridePhase !== 'confirmed' || !confirmedBid) {
+    if (ridePhase !== 'review' && ridePhase !== 'arriving' && ridePhase !== 'in_progress') {
       clearConfirmedMarker();
       return;
     }
 
-    if (confirmedMarkerRef.current) {
-      confirmedMarkerRef.current.setLatLng([confirmedBid.lat, confirmedBid.lng]);
+    const driver = ridePhase === 'review' ? reviewBid : confirmedBid;
+    if (!driver) return;
+
+    const coords = activeTripRoute.length >= 2
+      ? activeTripRoute
+      : [
+          [driver.lat, driver.lng] as [number, number],
+          [fromPlace.lat, fromPlace.lng] as [number, number],
+        ];
+
+    const clampedIdx =
+      ridePhase === 'review' ? 0 : Math.min(autoStepIndex, coords.length - 1);
+    const remaining = coords.slice(clampedIdx);
+    const autoPos = remaining[0] ?? [driver.lat, driver.lng];
+
+    // Keep pickup marker in review/arriving, drop marker in in_progress
+    if (ridePhase === 'review' || ridePhase === 'arriving') {
+      if (dropMarkerRef.current) {
+        dropMarkerRef.current.remove();
+        dropMarkerRef.current = null;
+      }
+      if (pickupMarkerRef.current) {
+        pickupMarkerRef.current.setLatLng([fromPlace.lat, fromPlace.lng]);
+      } else {
+        pickupMarkerRef.current = L.marker([fromPlace.lat, fromPlace.lng], {
+          icon: createPickupIcon(),
+        }).addTo(map);
+      }
+    } else if (toPlace) {
+      if (pickupMarkerRef.current) {
+        pickupMarkerRef.current.remove();
+        pickupMarkerRef.current = null;
+      }
+      if (dropMarkerRef.current) {
+        dropMarkerRef.current.setLatLng([toPlace.lat, toPlace.lng]);
+      } else {
+        dropMarkerRef.current = L.marker([toPlace.lat, toPlace.lng], {
+          icon: createDropIcon(),
+        }).addTo(map);
+      }
+    }
+
+    // Blue route track (#2563EB) with soft glow
+    const lineLatLngs: L.LatLngExpression[] =
+      remaining.length >= 2 ? remaining : [autoPos, coords[coords.length - 1]];
+
+    if (routeGlowRef.current) {
+      routeGlowRef.current.setLatLngs(lineLatLngs);
+      routeGlowRef.current.setStyle({ color: '#2563eb', weight: 9, opacity: 0.22 });
     } else {
-      confirmedMarkerRef.current = L.marker([confirmedBid.lat, confirmedBid.lng], {
+      routeGlowRef.current = L.polyline(lineLatLngs, {
+        color: '#2563eb',
+        weight: 9,
+        opacity: 0.22,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+    }
+
+    if (routeLineRef.current) {
+      routeLineRef.current.setLatLngs(lineLatLngs);
+      routeLineRef.current.setStyle({ color: '#2563eb', weight: 4.5, dashArray: '' });
+    } else {
+      routeLineRef.current = L.polyline(lineLatLngs, {
+        color: '#2563eb',
+        weight: 4.5,
+        opacity: 0.96,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+    }
+
+    if (confirmedMarkerRef.current) {
+      confirmedMarkerRef.current.setLatLng(autoPos);
+    } else {
+      confirmedMarkerRef.current = L.marker(autoPos, {
         icon: createConfirmedAutoIcon(),
         zIndexOffset: 900,
       }).addTo(map);
     }
 
-    map.fitBounds(
-      L.latLngBounds([
-        [fromPlace.lat, fromPlace.lng],
-        [confirmedBid.lat, confirmedBid.lng],
-      ]),
-      {
-        paddingTopLeft: [56, 120],
-        paddingBottomRight: [56, 220],
+    // Fit bounds cleanly when entering each phase or when route first loads (avoid fighting user pan/zoom)
+    if (clampedIdx === 0) {
+      map.fitBounds(L.latLngBounds(coords), {
+        paddingTopLeft: [52, 108],
+        paddingBottomRight: [52, isCardCollapsed ? 104 : ridePhase === 'arriving' ? 286 : 230],
         maxZoom: 17,
         animate: true,
-      },
+      });
+    }
+  }, [
+    ridePhase,
+    reviewBid,
+    confirmedBid,
+    activeTripRoute,
+    autoStepIndex,
+    fromPlace,
+    toPlace,
+    activeTab,
+    isCardCollapsed,
+    clearConfirmedMarker,
+  ]);
+
+  const remainingEtaMin = useMemo(() => {
+    const baseDriver = ridePhase === 'review' ? reviewBid : confirmedBid;
+    const baseEta =
+      ridePhase === 'in_progress'
+        ? tripEstimate?.etaMin ?? 6
+        : baseDriver?.etaMin ?? 3;
+    if (ridePhase === 'review' || activeTripRoute.length < 2) return baseEta;
+    const fractionLeft = Math.max(
+      0,
+      1 - autoStepIndex / Math.max(1, activeTripRoute.length - 1),
     );
-  }, [ridePhase, confirmedBid, fromPlace, activeTab, clearConfirmedMarker]);
+    return fractionLeft <= 0.04 ? 0 : Math.max(1, Math.ceil(baseEta * fractionLeft));
+  }, [ridePhase, reviewBid, confirmedBid, tripEstimate?.etaMin, activeTripRoute.length, autoStepIndex]);
 
   const handleFindAutos = () => {
     if (!toPlace) return;
     confirmLockRef.current = false;
     setIsConfirming(false);
+    setReviewBid(null);
     setConfirmedBid(null);
+    setRideOtp(null);
+    setIsCardCollapsed(false);
     setShowCancelConfirm(false);
+    setShowSosConfirm(false);
     setActiveField(null);
     setRidePhase('bidding');
     setBiddingSession((prev) => prev + 1);
@@ -1203,6 +1442,22 @@ export function CustomerDashboard({
     setBiddingSession((prev) => prev + 1);
   };
 
+  // C8 -> C9: Select bid to review blue track & driver details (NO OTP yet)
+  const handleSelectForReview = () => {
+    if (!selectedBid) return;
+    setReviewBid(selectedBid);
+    setAutoStepIndex(0);
+    setIsCardCollapsed(false);
+    setRidePhase('review');
+  };
+
+  // C9 -> C7: Return to all active bids cleanly
+  const handleBackToBids = () => {
+    clearConfirmedMarker();
+    setReviewBid(null);
+    setRidePhase('bidding');
+  };
+
   const handleExitToRoutePreview = () => {
     clearBidTimers();
     clearBidMarkers();
@@ -1210,8 +1465,14 @@ export function CustomerDashboard({
     confirmLockRef.current = false;
     setIsConfirming(false);
     setShowCancelConfirm(false);
+    setShowSosConfirm(false);
     setSelectedBidId(null);
+    setReviewBid(null);
     setConfirmedBid(null);
+    setRideOtp(null);
+    setIsCardCollapsed(false);
+    setAutoStepIndex(0);
+    setAutoRouteCoords([]);
     setBids([]);
     setHasSearchWindowEnded(false);
     setRidePhase('idle');
@@ -1222,24 +1483,91 @@ export function CustomerDashboard({
     setToPlace(null);
     setToQuery('');
     setPickupNote('');
+    setPaymentMethod('cash');
+    setShowReceipt(false);
+    setReviewRating(0);
+    setReviewTags([]);
+    setReviewNote('');
+    setShowIssueModal(false);
+    setIssueText('');
+    setIssueSubmitted(false);
   };
 
+  // C9 -> C10: Atomic booking lock & generate 4-digit OTP strictly upon confirmation
   const handleConfirmDriver = () => {
-    // Atomic double-tap lock
-    if (!selectedBid || confirmLockRef.current || ridePhaseRef.current !== 'bidding') return;
+    if (!reviewBid || confirmLockRef.current || ridePhaseRef.current !== 'review') return;
     confirmLockRef.current = true;
     setIsConfirming(true);
 
-    const chosen: DriverBid = { ...selectedBid, status: 'selected' };
+    const chosen: DriverBid = { ...reviewBid, status: 'selected' };
+    const generatedOtp = String(Math.floor(1000 + Math.random() * 9000));
     clearBidTimers();
     clearBidMarkers();
     setBids([chosen]);
     setConfirmedBid(chosen);
+    setReviewBid(null);
     setSelectedBidId(null);
+    setRideOtp(generatedOtp);
+    setAutoStepIndex(0);
+    setIsCardCollapsed(false);
     setShowCancelConfirm(false);
-    setRidePhase('confirmed');
+    setRidePhase('arriving');
     setIsConfirming(false);
+    showToast('Driver confirmed · OTP sent via App / WhatsApp / SMS');
     onConfirmDriver?.(chosen, pickupNote.trim());
+  };
+
+  // C10 -> C11: Driver verifies OTP & trip begins
+  const handleStartRide = () => {
+    setAutoStepIndex(0);
+    setIsCardCollapsed(false);
+    setRidePhase('in_progress');
+    showToast('OTP verified · Heading to destination');
+  };
+
+  // C11 -> C12: Trip ends at destination
+  const handleCompleteRide = () => {
+    setShowSosConfirm(false);
+    setIsCardCollapsed(false);
+    setPaymentMethod('cash');
+    setShowReceipt(false);
+    setReviewRating(0);
+    setReviewTags([]);
+    setReviewNote('');
+    setIssueSubmitted(false);
+    setRidePhase('completed');
+  };
+
+  // C12 -> C13 / Home: Save trip to history & reset map
+  const handleFinishReview = (skipRating = false) => {
+    if (confirmedBid && toPlace) {
+      const now = new Date();
+      const timeText = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const newTrip: CompletedTrip = {
+        id: `trip-${Date.now()}`,
+        dateLabel: `Today · ${timeText}`,
+        fromName: fromPlace.name,
+        toName: toPlace.name,
+        distanceKm: tripEstimate?.distanceKm ?? '1.5',
+        durationMin: tripEstimate?.etaMin ?? 6,
+        driverName: confirmedBid.driverName,
+        vehicleNumber: confirmedBid.vehicleNumber,
+        farePaise: confirmedBid.farePaise,
+        paymentMethod,
+        rating: skipRating || reviewRating === 0 ? null : reviewRating,
+        tags: skipRating ? [] : reviewTags,
+        issueReported: issueSubmitted,
+      };
+      setCompletedTrips((prev) => [newTrip, ...prev]);
+    }
+    showToast('Ride saved to Trips');
+    handleResetAfterRide();
+  };
+
+  const toggleFeedbackTag = (tag: string) => {
+    setReviewTags((prev) =>
+      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag],
+    );
   };
 
   return (
@@ -1401,7 +1729,7 @@ export function CustomerDashboard({
               </div>
             )}
             </div>
-          ) : (
+          ) : ridePhase === 'completed' ? null : (
             <div
               className="absolute inset-x-0 top-0 z-[500] px-3.5"
               style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))' }}
@@ -1410,13 +1738,23 @@ export function CustomerDashboard({
                 <button
                   type="button"
                   onClick={() => {
-                    if (ridePhase === 'confirmed') {
-                      handleExitToRoutePreview();
+                    if (ridePhase === 'review') {
+                      handleBackToBids();
+                    } else if (ridePhase === 'in_progress') {
+                      setIsCardCollapsed((prev) => !prev);
                     } else {
                       setShowCancelConfirm(true);
                     }
                   }}
-                  aria-label={ridePhase === 'confirmed' ? 'Back to route' : 'Cancel ride request'}
+                  aria-label={
+                    ridePhase === 'review'
+                      ? 'Back to bids'
+                      : ridePhase === 'in_progress'
+                        ? isCardCollapsed
+                          ? 'Show trip details'
+                          : 'Hide trip details'
+                        : 'Cancel ride request'
+                  }
                   className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#0f1c2d] transition-colors hover:bg-[#f2ece0] active:scale-[0.95]"
                 >
                   <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
@@ -1424,27 +1762,43 @@ export function CustomerDashboard({
 
                 <div className="min-w-0 flex-1 pr-1">
                   <p className="truncate text-[13px] font-semibold leading-tight text-[#0f1c2d]">
-                    {fromPlace.name} <span className="font-normal text-[#8a919c]">→</span>{' '}
-                    {toPlace?.name ?? 'Destination'}
+                    {ridePhase === 'review' || ridePhase === 'arriving'
+                      ? 'Pickup · '
+                      : ridePhase === 'in_progress'
+                        ? 'Heading to · '
+                        : ''}
+                    {ridePhase === 'in_progress'
+                      ? toPlace?.name ?? 'Destination'
+                      : ridePhase === 'review' || ridePhase === 'arriving'
+                        ? fromPlace.name
+                        : `${fromPlace.name} → ${toPlace?.name ?? 'Destination'}`}
                   </p>
                   <div className="mt-1 flex items-center gap-2 text-[11.5px] leading-none">
                     <span className="inline-flex min-w-0 items-center gap-1.5 text-[#5c6572]">
                       <span
                         aria-hidden="true"
                         className={`h-2 w-2 shrink-0 rounded-full ${
-                          ridePhase === 'confirmed'
-                            ? 'bg-[#1b7a43]'
+                          ridePhase === 'review' || ridePhase === 'arriving' || ridePhase === 'in_progress'
+                            ? 'anim-bid-pulse bg-[#2563eb]'
                             : activeBids.length === 0 && hasSearchWindowEnded
                               ? 'bg-[#b42318]'
                               : 'anim-bid-pulse bg-[#e2a83d]'
                         }`}
                       />
-                      <span className="truncate font-medium">
-                        {ridePhase === 'confirmed'
-                          ? 'Driver on the way'
-                          : activeBids.length === 0 && hasSearchWindowEnded
-                            ? 'No bids right now'
-                            : 'Waiting for auto bids…'}
+                      <span className="truncate font-medium tabular-nums">
+                        {ridePhase === 'review'
+                          ? `Review driver · ${remainingEtaMin} min to pickup`
+                          : ridePhase === 'arriving'
+                            ? remainingEtaMin === 0
+                              ? 'Driver has arrived at pickup'
+                              : `Driver arriving in ${remainingEtaMin} min`
+                            : ridePhase === 'in_progress'
+                              ? remainingEtaMin === 0
+                                ? 'Arriving at destination'
+                                : `On the way · ${remainingEtaMin} min left`
+                              : activeBids.length === 0 && hasSearchWindowEnded
+                                ? 'No bids right now'
+                                : 'Waiting for auto bids…'}
                       </span>
                     </span>
 
@@ -1458,6 +1812,18 @@ export function CustomerDashboard({
                     )}
                   </div>
                 </div>
+
+                {/* Floating SOS / Emergency trigger during live tracking (C10 / C11) */}
+                {(ridePhase === 'arriving' || ridePhase === 'in_progress') && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSosConfirm(true)}
+                    aria-label="Emergency SOS"
+                    className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#fecdca] bg-[#fef3f2] text-[#b42318] transition-colors hover:bg-[#fee4e2] active:scale-[0.95]"
+                  >
+                    <AlertTriangle className="h-[17px] w-[17px]" aria-hidden="true" />
+                  </button>
+                )}
               </div>
 
               {statusToast && (
@@ -1501,7 +1867,7 @@ export function CustomerDashboard({
           )}
 
           {/* Minimal recenter button */}
-          {!activeField && !showCancelConfirm && (
+          {!activeField && !showCancelConfirm && !showSosConfirm && ridePhase !== 'completed' && (
             <button
               type="button"
               onClick={handleRecenter}
@@ -1511,11 +1877,19 @@ export function CustomerDashboard({
                   ? toPlace
                     ? 'bottom-[232px]'
                     : 'bottom-7'
-                  : ridePhase === 'confirmed'
-                    ? 'bottom-[238px]'
-                    : selectedBid || (activeBids.length === 0 && hasSearchWindowEnded)
-                      ? 'bottom-[198px]'
-                      : 'bottom-16'
+                  : ridePhase === 'review'
+                    ? 'bottom-[232px]'
+                    : ridePhase === 'arriving'
+                      ? isCardCollapsed
+                        ? 'bottom-[90px]'
+                        : 'bottom-[318px]'
+                      : ridePhase === 'in_progress'
+                        ? isCardCollapsed
+                          ? 'bottom-[90px]'
+                          : 'bottom-[242px]'
+                        : selectedBid || (activeBids.length === 0 && hasSearchWindowEnded)
+                          ? 'bottom-[198px]'
+                          : 'bottom-16'
               }`}
             >
               <Compass
@@ -1694,108 +2068,543 @@ export function CustomerDashboard({
 
               <button
                 type="button"
-                disabled={isConfirming}
-                onClick={handleConfirmDriver}
-                className="mt-3.5 inline-flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-[13px] bg-[#0f1c2d] text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_8px_18px_-8px_rgba(15,28,45,0.45)] transition-[transform,background-color,opacity] duration-150 hover:bg-[#18293f] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-70"
+                onClick={handleSelectForReview}
+                className="mt-3.5 inline-flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-[13px] bg-[#0f1c2d] text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_8px_18px_-8px_rgba(15,28,45,0.45)] transition-[transform,background-color] duration-150 hover:bg-[#18293f] active:scale-[0.985]"
               >
-                <span>{isConfirming ? 'Confirming…' : 'Confirm Driver'}</span>
+                <span>Select</span>
               </button>
             </div>
           )}
 
-          {/* Confirmed Driver / Arriving state */}
-          {ridePhase === 'confirmed' && confirmedBid && (
+          {/* C9 — Review & Confirm Driver (blue track Auto -> Pickup, NO OTP yet) */}
+          {ridePhase === 'review' && reviewBid && (
             <div
-              className="anim-card-slide-up absolute inset-x-3 z-[495] rounded-[22px] border border-[#e6e0d4] bg-white/98 p-4 shadow-[0_20px_44px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md"
+              className="anim-card-slide-up absolute inset-x-3 z-[495] rounded-[24px] border border-[#e6e0d4] bg-white/98 px-4 pb-4 pt-5 shadow-[0_22px_46px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md"
               style={{ bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
+              role="region"
+              aria-label={`Review driver ${reviewBid.driverName}`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ebf6ef] px-2.5 py-1 text-[11.5px] font-semibold text-[#1b7a43]">
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Driver Confirmed</span>
-                </span>
-                <span className="text-[12.5px] font-semibold text-[#0f1c2d] tabular-nums">
-                  Arriving in ~{confirmedBid.etaMin} min
-                </span>
-              </div>
-
-              <div className="mt-3.5 flex items-center gap-3 border-t border-[#f0ebe1] pt-3.5">
-                <DriverAvatar
-                  name={confirmedBid.driverName}
-                  avatarUrl={confirmedBid.avatarUrl}
-                  size="sm"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14.5px] font-semibold text-[#0f1c2d]">
-                    {confirmedBid.driverName}
-                  </p>
-                  <p className="mt-0.5 font-mono text-[11.5px] text-[#5c6572] tabular-nums">
-                    {confirmedBid.vehicleNumber} · ★ {confirmedBid.rating.toFixed(1)}
-                  </p>
+              {/* Overlapping circular driver photo (top-left edge per sketch) */}
+              <div className="flex items-end justify-between gap-3">
+                <div className="flex items-end gap-3">
+                  <div className="-mt-11 shrink-0 rounded-full bg-white p-1 shadow-[0_8px_20px_-8px_rgba(15,28,45,0.28)]">
+                    <DriverAvatar name={reviewBid.driverName} avatarUrl={reviewBid.avatarUrl} />
+                  </div>
+                  <div className="min-w-0 pb-0.5">
+                    <p className="truncate text-[15.5px] font-semibold leading-tight text-[#0f1c2d]">
+                      {reviewBid.driverName}
+                    </p>
+                    <p className="mt-1 font-mono text-[11.5px] font-medium tracking-[0.02em] text-[#5c6572] tabular-nums">
+                      {reviewBid.vehicleNumber}
+                    </p>
+                  </div>
                 </div>
-                <div className="shrink-0 text-right">
-                  <p className="text-[20px] font-bold leading-none text-[#0f1c2d] tabular-nums">
-                    {formatRupees(confirmedBid.farePaise)}
+
+                <div className="shrink-0 pb-0.5 text-right">
+                  <p className="text-[23px] font-bold leading-none tracking-[-0.03em] text-[#0f1c2d] tabular-nums">
+                    {formatRupees(reviewBid.farePaise)}
                   </p>
-                  <p className="mt-1 text-[10.5px] font-medium text-[#7c8594]">Agreed fare</p>
+                  <p className="mt-1 text-[11px] font-medium text-[#7c8594]">Agreed fare</p>
                 </div>
               </div>
 
-              {pickupNote.trim() && (
-                <div className="mt-3 flex items-center gap-2 rounded-[10px] bg-[#faf8f3] px-3 py-2 text-[12px] text-[#5c6572]">
-                  <MapPin className="h-3.5 w-3.5 shrink-0 text-[#9e680a]" aria-hidden="true" />
-                  <span className="truncate">Pickup note: {pickupNote.trim()}</span>
-                </div>
-              )}
+              <div className="mt-3.5 flex items-center justify-between border-t border-[#f0ebe1] pt-3 text-[12.5px]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#fdf3dc] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#9e680a] tabular-nums">
+                  <Star className="h-3 w-3 fill-[#e2a83d] text-[#e2a83d]" aria-hidden="true" />
+                  <span>{reviewBid.rating.toFixed(1)}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#1d4ed8] tabular-nums">
+                  <span className="h-2 w-2 rounded-full bg-[#2563eb]" aria-hidden="true" />
+                  <span>Arrives in {remainingEtaMin} min</span>
+                </span>
+              </div>
 
-              <div className="mt-3.5 flex items-center gap-2.5">
+              <div className="mt-3.5 flex flex-col gap-2">
                 <button
                   type="button"
-                  onClick={handleExitToRoutePreview}
-                  className="inline-flex h-[42px] flex-1 cursor-pointer items-center justify-center rounded-[12px] border border-[#e6e0d4] bg-[#faf8f3] text-[13px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
+                  disabled={isConfirming}
+                  onClick={handleConfirmDriver}
+                  className="inline-flex h-[46px] w-full cursor-pointer items-center justify-center rounded-[13px] bg-[#0f1c2d] text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_8px_18px_-8px_rgba(15,28,45,0.45)] transition-[transform,background-color,opacity] duration-150 hover:bg-[#18293f] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                  Cancel ride
+                  {isConfirming ? 'Confirming…' : 'Confirm Driver'}
                 </button>
                 <button
                   type="button"
-                  onClick={handleResetAfterRide}
-                  className="inline-flex h-[42px] flex-[1.3] cursor-pointer items-center justify-center rounded-[12px] bg-[#0f1c2d] text-[13px] font-semibold text-[#fcfaf4] transition-transform active:scale-[0.985]"
+                  onClick={handleBackToBids}
+                  className="inline-flex h-[34px] w-full cursor-pointer items-center justify-center rounded-[10px] text-[12.5px] font-medium text-[#5c6572] transition-colors hover:bg-[#faf8f3] hover:text-[#0f1c2d]"
                 >
-                  New ride
+                  Back to Bids
                 </button>
               </div>
             </div>
           )}
 
-          {/* Cancel Request tiny confirmation modal */}
+          {/* C10 + C11 — Unified Continuous Live Tracking Card (collapsible ⌄ / ⌃ arrow) */}
+          {(ridePhase === 'arriving' || ridePhase === 'in_progress') && confirmedBid && (
+            <div
+              className={`anim-card-slide-up absolute inset-x-3 z-[495] rounded-[22px] border border-[#e6e0d4] bg-white/98 shadow-[0_20px_44px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md transition-[padding] duration-200 ${
+                isCardCollapsed ? 'px-3.5 py-2.5' : 'px-4 pb-4 pt-4'
+              }`}
+              style={{ bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
+              role="region"
+              aria-label={ridePhase === 'arriving' ? 'Driver arriving' : 'Trip in progress'}
+            >
+              {isCardCollapsed ? (
+                /* Collapsed slim bottom bar for full-screen live map viewing */
+                <div className="flex items-center gap-2.5">
+                  <DriverAvatar
+                    name={confirmedBid.driverName}
+                    avatarUrl={confirmedBid.avatarUrl}
+                    size="sm"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-mono text-[12.5px] font-semibold text-[#0f1c2d] tabular-nums">
+                      {confirmedBid.vehicleNumber}
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] font-medium text-[#1d4ed8] tabular-nums">
+                      {remainingEtaMin === 0
+                        ? ridePhase === 'arriving'
+                          ? 'At pickup'
+                          : 'Arrived'
+                        : `${remainingEtaMin} min`}
+                    </p>
+                  </div>
+
+                  {ridePhase === 'arriving' && rideOtp && (
+                    <span className="shrink-0 rounded-[9px] border border-[#e2a83d] bg-[#fdf3dc] px-2 py-1 font-mono text-[11.5px] font-bold tracking-[0.06em] text-[#0f1c2d] tabular-nums">
+                      OTP {rideOtp}
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsCardCollapsed(false)}
+                    aria-label="Show driver details"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#0f1c2d] transition-colors hover:bg-[#efe9dc]"
+                  >
+                    <ChevronUp className="h-[18px] w-[18px]" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
+                /* Expanded live-tracking card */
+                <>
+                  <div className="flex items-end justify-between gap-2.5">
+                    <div className="flex min-w-0 items-end gap-3">
+                      <div className="-mt-10 shrink-0 rounded-full bg-white p-1 shadow-[0_8px_20px_-8px_rgba(15,28,45,0.28)]">
+                        <DriverAvatar
+                          name={confirmedBid.driverName}
+                          avatarUrl={confirmedBid.avatarUrl}
+                          size="sm"
+                        />
+                      </div>
+                      <div className="min-w-0 pb-0.5">
+                        <p className="truncate text-[14.5px] font-semibold leading-tight text-[#0f1c2d]">
+                          {confirmedBid.driverName}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11.5px] text-[#5c6572] tabular-nums">
+                          {confirmedBid.vehicleNumber} · ★ {confirmedBid.rating.toFixed(1)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2 pb-0.5">
+                      <div className="text-right">
+                        <p className="text-[19px] font-bold leading-none text-[#0f1c2d] tabular-nums">
+                          {formatRupees(confirmedBid.farePaise)}
+                        </p>
+                        <p className="mt-1 text-[10.5px] font-medium text-[#1d4ed8] tabular-nums">
+                          {remainingEtaMin === 0
+                            ? ridePhase === 'arriving'
+                              ? 'At pickup'
+                              : 'Arriving'
+                            : ridePhase === 'arriving'
+                              ? `${remainingEtaMin} min away`
+                              : `${remainingEtaMin} min left`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsCardCollapsed(true)}
+                        aria-label="Hide driver details"
+                        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#0f1c2d] transition-colors hover:bg-[#efe9dc]"
+                      >
+                        <ChevronDown className="h-[18px] w-[18px]" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* OTP Block — STRICTLY visible ONLY in Phase 1 (arriving) */}
+                  {ridePhase === 'arriving' && rideOtp && (
+                    <div className="mt-3 rounded-[14px] border border-[#e2a83d]/70 bg-[#fdf3dc] px-3.5 py-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#9e680a]">
+                          Ride-start OTP
+                        </span>
+                        <span className="font-mono text-[19px] font-bold tracking-[0.22em] text-[#0f1c2d] tabular-nums">
+                          {rideOtp}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-snug text-[#7c5308]">
+                        Share this OTP with your driver to start · Also sent via App / WhatsApp / SMS
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Quick Actions Row */}
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => showToast(`Calling ${confirmedBid.driverName}…`)}
+                      className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
+                    >
+                      <Phone className="h-3.5 w-3.5 text-[#5c6572]" aria-hidden="true" />
+                      <span>Call</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => showToast('Live trip link copied to share')}
+                      className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
+                    >
+                      <Share2 className="h-3.5 w-3.5 text-[#5c6572]" aria-hidden="true" />
+                      <span>Share</span>
+                    </button>
+                    {ridePhase === 'arriving' ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowCancelConfirm(true)}
+                        className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#b42318] transition-colors hover:bg-[#fef3f2]"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Cancel</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowSosConfirm(true)}
+                        className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#fecdca] bg-[#fef3f2] text-[12px] font-semibold text-[#b42318] transition-colors hover:bg-[#fee4e2]"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>SOS</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Prototype phase advance trigger */}
+                  <button
+                    type="button"
+                    onClick={ridePhase === 'arriving' ? handleStartRide : handleCompleteRide}
+                    className="mt-2.5 inline-flex h-[42px] w-full cursor-pointer items-center justify-center rounded-[12px] bg-[#0f1c2d] text-[13.5px] font-semibold text-[#fcfaf4] transition-[transform,background-color] duration-150 hover:bg-[#18293f] active:scale-[0.985]"
+                  >
+                    {ridePhase === 'arriving' ? 'OTP Verified · Start Ride' : 'Complete Ride'}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* C12 — Trip Completed: Reached Destination, Pay Directly & Review */}
+          {ridePhase === 'completed' && confirmedBid && (
+            <div
+              className="anim-card-slide-up absolute inset-x-0 bottom-0 z-[510] flex max-h-[76%] flex-col rounded-t-[26px] border-t border-[#e6e0d4] bg-white shadow-[0_-18px_44px_-14px_rgba(15,28,45,0.28)]"
+              role="region"
+              aria-label="Trip completed payment and review"
+            >
+              <div className="flex justify-center pt-2.5" aria-hidden="true">
+                <span className="h-1 w-10 rounded-full bg-[#ded7c8]" />
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-5 pb-4 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {/* Header */}
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#ebf6ef] text-[#1f9d55]">
+                    <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-[#0f1c2d]">
+                      You&apos;ve reached your destination
+                    </h2>
+                    <p className="mt-1 truncate text-[12px] text-[#66707d]">
+                      {fromPlace.name} → {toPlace?.name ?? 'Destination'} ·{' '}
+                      {tripEstimate?.distanceKm ?? '1.5'} km · ~{tripEstimate?.etaMin ?? 6} min
+                    </p>
+                  </div>
+                </div>
+
+                {/* Fare & Direct Payment Block */}
+                <div className="mt-4 rounded-[16px] border border-[#e6e0d4] bg-[#faf8f3] p-3.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <p className="text-[11.5px] font-semibold uppercase tracking-[0.03em] text-[#66707d]">
+                        Pay driver directly
+                      </p>
+                      <p className="mt-0.5 text-[11.5px] text-[#7c8594]">
+                        No booking fee · Cash or direct UPI
+                      </p>
+                    </div>
+                    <p className="text-[28px] font-bold leading-none tracking-[-0.03em] text-[#0f1c2d] tabular-nums">
+                      {formatRupees(confirmedBid.farePaise)}
+                    </p>
+                  </div>
+
+                  {/* Cash | UPI segmented selector */}
+                  <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-[12px] border border-[#e6e0d4] bg-white p-1">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('cash')}
+                      className={`inline-flex h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-semibold transition-colors ${
+                        paymentMethod === 'cash'
+                          ? 'bg-[#0f1c2d] text-[#fcfaf4]'
+                          : 'text-[#5c6572] hover:text-[#0f1c2d]'
+                      }`}
+                    >
+                      <Banknote className="h-4 w-4" aria-hidden="true" />
+                      <span>Cash</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('upi')}
+                      className={`inline-flex h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-semibold transition-colors ${
+                        paymentMethod === 'upi'
+                          ? 'bg-[#0f1c2d] text-[#fcfaf4]'
+                          : 'text-[#5c6572] hover:text-[#0f1c2d]'
+                      }`}
+                    >
+                      <QrCode className="h-4 w-4" aria-hidden="true" />
+                      <span>UPI</span>
+                    </button>
+                  </div>
+
+                  {paymentMethod === 'upi' && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-[10px] border border-[#e2a83d]/55 bg-[#fdf3dc] px-3 py-2 text-[12px] text-[#7c5308]">
+                      <span className="font-medium">Pay via driver&apos;s UPI QR or app</span>
+                      <button
+                        type="button"
+                        onClick={() => showToast('Opening driver UPI details…')}
+                        className="shrink-0 cursor-pointer font-semibold text-[#0f1c2d] underline underline-offset-2"
+                      >
+                        Show QR
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Expandable Receipt */}
+                  <button
+                    type="button"
+                    onClick={() => setShowReceipt((prev) => !prev)}
+                    className="mt-2.5 flex w-full cursor-pointer items-center justify-between pt-2 text-[12px] font-semibold text-[#5c6572] hover:text-[#0f1c2d]"
+                  >
+                    <span>{showReceipt ? 'Hide receipt' : 'View receipt'}</span>
+                    {showReceipt ? (
+                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                  {showReceipt && (
+                    <div className="mt-2 space-y-1.5 border-t border-[#e6e0d4] pt-2 text-[12px] text-[#5c6572]">
+                      <div className="flex justify-between">
+                        <span>Agreed auto fare</span>
+                        <span className="font-medium text-[#0f1c2d] tabular-nums">
+                          {formatRupees(confirmedBid.farePaise)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Distance / Duration</span>
+                        <span className="tabular-nums">
+                          {tripEstimate?.distanceKm ?? '1.5'} km · ~{tripEstimate?.etaMin ?? 6} min
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Vehicle</span>
+                        <span className="font-mono text-[#0f1c2d]">
+                          {confirmedBid.vehicleNumber}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Payment method</span>
+                        <span className="font-medium capitalize text-[#0f1c2d]">
+                          {paymentMethod} (direct to driver)
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Driver Summary Row */}
+                <div className="mt-4 flex items-center gap-3 rounded-[14px] border border-[#f0ebe1] bg-white px-3 py-2.5">
+                  <DriverAvatar
+                    name={confirmedBid.driverName}
+                    avatarUrl={confirmedBid.avatarUrl}
+                    size="sm"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[14px] font-semibold text-[#0f1c2d]">
+                      {confirmedBid.driverName}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11.5px] text-[#5c6572]">
+                      {confirmedBid.vehicleNumber}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowIssueModal(true)}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-[#66707d] transition-colors hover:bg-[#fef3f2] hover:text-[#b42318]"
+                  >
+                    <Flag className="h-3 w-3" aria-hidden="true" />
+                    <span>{issueSubmitted ? 'Reported' : 'Report'}</span>
+                  </button>
+                </div>
+
+                {/* Rate Your Auto / Driver */}
+                <div className="mt-4 text-center">
+                  <p className="text-[13.5px] font-semibold text-[#0f1c2d]">
+                    Rate your ride
+                  </p>
+                  <div
+                    className="mt-2 flex items-center justify-center gap-2"
+                    role="radiogroup"
+                    aria-label="Rate your driver"
+                  >
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const active = star <= reviewRating;
+                      return (
+                        <button
+                          key={star}
+                          type="button"
+                          role="radio"
+                          aria-checked={reviewRating === star}
+                          aria-label={`${star} ${star === 1 ? 'star' : 'stars'}`}
+                          onClick={() => setReviewRating(star)}
+                          className="cursor-pointer rounded-full p-1 transition-transform active:scale-90"
+                        >
+                          <Star
+                            className={`h-8 w-8 transition-colors ${
+                              active
+                                ? 'fill-[#e2a83d] text-[#e2a83d]'
+                                : 'text-[#d4cec2] hover:text-[#e2a83d]/70'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {reviewRating > 0 && (
+                    <div className="mt-3 space-y-2.5 text-left">
+                      <div className="flex flex-wrap justify-center gap-1.5">
+                        {FEEDBACK_TAGS.map((tag) => {
+                          const selected = reviewTags.includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => toggleFeedbackTag(tag)}
+                              className={`cursor-pointer rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors ${
+                                selected
+                                  ? 'border-[#e2a83d] bg-[#fdf3dc] text-[#0f1c2d]'
+                                  : 'border-[#e6e0d4] bg-[#faf8f3] text-[#5c6572] hover:border-[#d8d0bf]'
+                              }`}
+                            >
+                              {tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={reviewNote}
+                        onChange={(e) => setReviewNote(e.target.value)}
+                        placeholder="Add an optional note…"
+                        aria-label="Optional ride review note"
+                        className="h-[40px] w-full rounded-[12px] border border-[#e6e0d4] bg-[#faf8f3] px-3 text-[12.5px] text-[#0f1c2d] placeholder:text-[#8a919c] focus:border-[#e2a83d] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Sticky Done / Skip actions */}
+              <div
+                className="shrink-0 border-t border-[#f0ebe1] bg-white px-5 pt-3"
+                style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleFinishReview(false)}
+                  className="inline-flex h-[46px] w-full cursor-pointer items-center justify-center rounded-[13px] bg-[#0f1c2d] text-[14.5px] font-semibold text-[#fcfaf4] transition-[transform,background-color] duration-150 hover:bg-[#18293f] active:scale-[0.985]"
+                >
+                  {reviewRating > 0 ? 'Submit & Finish' : 'Done'}
+                </button>
+                {reviewRating === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleFinishReview(true)}
+                    className="mt-1 inline-flex h-[32px] w-full cursor-pointer items-center justify-center text-[12.5px] font-medium text-[#66707d] hover:text-[#0f1c2d]"
+                  >
+                    Skip rating
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Cancel Request confirmation modal with reason */}
           {showCancelConfirm && (
             <div className="absolute inset-0 z-[560] flex items-center justify-center bg-[#0f1c2d]/32 px-5 backdrop-blur-[2px]">
               <div
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="cancel-request-title"
-                className="anim-screen-in w-full max-w-[300px] rounded-[20px] border border-[#e6e0d4] bg-white p-5 shadow-[0_24px_50px_-14px_rgba(15,28,45,0.42)]"
+                className="anim-screen-in w-full max-w-[310px] rounded-[20px] border border-[#e6e0d4] bg-white p-5 shadow-[0_24px_50px_-14px_rgba(15,28,45,0.42)]"
               >
                 <h3
                   id="cancel-request-title"
                   className="text-[16px] font-semibold tracking-[-0.015em] text-[#0f1c2d]"
                 >
-                  Cancel ride request?
+                  {ridePhase === 'arriving' ? 'Cancel confirmed ride?' : 'Cancel ride request?'}
                 </h3>
                 <p className="mt-1.5 text-[12.5px] leading-[1.45] text-[#66707d]">
-                  Your pickup, destination, and note will stay saved so you can retry anytime.
+                  {ridePhase === 'arriving'
+                    ? 'Let us know why so we can notify the driver.'
+                    : 'Your pickup, destination, and note will stay saved so you can retry anytime.'}
                 </p>
+                {ridePhase === 'arriving' && (
+                  <div className="mt-3 space-y-1.5">
+                    {CANCEL_REASONS.map((reason) => (
+                      <button
+                        key={reason}
+                        type="button"
+                        onClick={() => setCancelReason(reason)}
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-[10px] border px-3 py-2 text-left text-[12px] font-medium transition-colors ${
+                          cancelReason === reason
+                            ? 'border-[#e2a83d] bg-[#fdf3dc] text-[#0f1c2d]'
+                            : 'border-[#ece6da] bg-[#faf8f3] text-[#5c6572]'
+                        }`}
+                      >
+                        <span>{reason}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="mt-4 flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => setShowCancelConfirm(false)}
                     className="inline-flex h-[42px] flex-1 cursor-pointer items-center justify-center rounded-[12px] border border-[#e6e0d4] bg-[#faf8f3] text-[13px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
                   >
-                    Keep waiting
+                    Keep ride
                   </button>
                   <button
                     type="button"
-                    onClick={handleExitToRoutePreview}
+                    onClick={() => {
+                      const wasArriving = ridePhase === 'arriving';
+                      handleExitToRoutePreview();
+                      if (wasArriving) {
+                        showToast(`Ride cancelled (${cancelReason})`);
+                      }
+                    }}
                     className="inline-flex h-[42px] flex-1 cursor-pointer items-center justify-center rounded-[12px] bg-[#0f1c2d] text-[13px] font-semibold text-[#fcfaf4] transition-transform active:scale-[0.98]"
                   >
                     Cancel
@@ -1804,34 +2613,171 @@ export function CustomerDashboard({
               </div>
             </div>
           )}
+
+          {/* SOS / Emergency Safety modal */}
+          {showSosConfirm && (
+            <div className="absolute inset-0 z-[570] flex items-center justify-center bg-[#0f1c2d]/40 px-5 backdrop-blur-[2px]">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="sos-title"
+                className="anim-screen-in w-full max-w-[300px] rounded-[20px] border border-[#fecdca] bg-white p-5 shadow-[0_24px_50px_-14px_rgba(15,28,45,0.45)]"
+              >
+                <div className="flex items-center gap-2.5 text-[#b42318]">
+                  <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <h3 id="sos-title" className="text-[16px] font-semibold">
+                    Emergency &amp; Safety
+                  </h3>
+                </div>
+                <p className="mt-2 text-[12.5px] leading-[1.45] text-[#5c6572]">
+                  Share your live location and vehicle number{' '}
+                  <strong className="font-mono text-[#0f1c2d]">
+                    {confirmedBid?.vehicleNumber ?? ''}
+                  </strong>{' '}
+                  with your emergency contact or call local support.
+                </p>
+                <div className="mt-4 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSosConfirm(false);
+                      showToast('Prototype — Emergency alert sent to contact');
+                    }}
+                    className="inline-flex h-[42px] w-full cursor-pointer items-center justify-center rounded-[12px] bg-[#b42318] text-[13px] font-semibold text-white"
+                  >
+                    Alert Emergency Contact (112)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSosConfirm(false)}
+                    className="inline-flex h-[38px] w-full cursor-pointer items-center justify-center rounded-[12px] bg-[#faf8f3] text-[13px] font-medium text-[#0f1c2d]"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Report an Issue modal (C12) */}
+          {showIssueModal && (
+            <div className="absolute inset-0 z-[570] flex items-center justify-center bg-[#0f1c2d]/40 px-5 backdrop-blur-[2px]">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="issue-title"
+                className="anim-screen-in w-full max-w-[308px] rounded-[20px] border border-[#e6e0d4] bg-white p-5 shadow-[0_24px_50px_-14px_rgba(15,28,45,0.45)]"
+              >
+                <h3 id="issue-title" className="text-[16px] font-semibold text-[#0f1c2d]">
+                  Report an issue
+                </h3>
+                <p className="mt-1 text-[12px] text-[#66707d]">
+                  Describe the problem with this ride. Our team will review it.
+                </p>
+                <textarea
+                  rows={3}
+                  maxLength={240}
+                  value={issueText}
+                  onChange={(e) => setIssueText(e.target.value)}
+                  placeholder="e.g., Overcharged, route issue, safety concern…"
+                  className="mt-3 w-full rounded-[12px] border border-[#e6e0d4] bg-[#faf8f3] p-3 text-[12.5px] text-[#0f1c2d] placeholder:text-[#8a919c] focus:border-[#e2a83d] focus:bg-white focus:outline-none"
+                />
+                <div className="mt-3.5 flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowIssueModal(false)}
+                    className="inline-flex h-[40px] flex-1 cursor-pointer items-center justify-center rounded-[12px] border border-[#e6e0d4] bg-[#faf8f3] text-[13px] font-medium text-[#0f1c2d]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIssueSubmitted(true);
+                      setShowIssueModal(false);
+                      showToast('Issue submitted for review');
+                    }}
+                    className="inline-flex h-[40px] flex-1 cursor-pointer items-center justify-center rounded-[12px] bg-[#0f1c2d] text-[13px] font-semibold text-[#fcfaf4]"
+                  >
+                    Submit
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* TRIPS tab (clean minimal empty state) */}
+      {/* TRIPS tab (C13 — completed rides & receipts) */}
       {activeTab === 'trips' && (
         <div
-          className="anim-screen-in flex flex-1 flex-col bg-gradient-to-b from-[#fcfaf4] via-white to-white px-5"
+          className="anim-screen-in flex flex-1 flex-col overflow-hidden bg-gradient-to-b from-[#fcfaf4] via-white to-white px-5"
           style={{ paddingTop: 'max(1.5rem, env(safe-area-inset-top))' }}
         >
           <h2 className="text-[22px] font-medium tracking-[-0.025em] text-[#0f1c2d]">Trips</h2>
           <p className="mt-1 text-[13px] text-[#66707d]">Past rides and receipts</p>
 
-          <div className="flex flex-1 flex-col items-center justify-center pb-12 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#ece6da] bg-[#faf8f3] text-[#9e680a]">
-              <ReceiptText className="h-6 w-6" aria-hidden="true" />
+          {completedTrips.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center pb-12 text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#ece6da] bg-[#faf8f3] text-[#9e680a]">
+                <ReceiptText className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <p className="mt-4 text-[15px] font-medium text-[#0f1c2d]">No rides yet</p>
+              <p className="mt-1 max-w-[230px] text-[12.5px] leading-[1.45] text-[#7c8594]">
+                Your completed auto trips in Melvisharam will appear here.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('home')}
+                className="mt-5 inline-flex h-[42px] cursor-pointer items-center justify-center rounded-full bg-[#0f1c2d] px-5 text-[13px] font-medium text-[#fcfaf4] transition-transform active:scale-[0.97]"
+              >
+                Book a ride
+              </button>
             </div>
-            <p className="mt-4 text-[15px] font-medium text-[#0f1c2d]">No rides yet</p>
-            <p className="mt-1 max-w-[230px] text-[12.5px] leading-[1.45] text-[#7c8594]">
-              Your completed auto trips in Melvisharam will appear here.
-            </p>
-            <button
-              type="button"
-              onClick={() => setActiveTab('home')}
-              className="mt-5 inline-flex h-[42px] cursor-pointer items-center justify-center rounded-full bg-[#0f1c2d] px-5 text-[13px] font-medium text-[#fcfaf4] transition-transform active:scale-[0.97]"
-            >
-              Book a ride
-            </button>
-          </div>
+          ) : (
+            <ul className="mt-4 flex-1 space-y-3 overflow-y-auto pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {completedTrips.map((trip) => (
+                <li
+                  key={trip.id}
+                  className="rounded-[16px] border border-[#e6e0d4] bg-white p-3.5 shadow-[0_6px_16px_-12px_rgba(15,28,45,0.16)]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-[#7c8594]">{trip.dateLabel}</p>
+                      <p className="mt-1 truncate text-[13.5px] font-semibold text-[#0f1c2d]">
+                        {trip.toName}
+                      </p>
+                      <p className="mt-0.5 truncate text-[11.5px] text-[#66707d]">
+                        From {trip.fromName} · {trip.distanceKm} km
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-[16px] font-bold text-[#0f1c2d] tabular-nums">
+                        {formatRupees(trip.farePaise)}
+                      </p>
+                      <span className="mt-1 inline-block rounded-full bg-[#faf8f3] px-2 py-0.5 text-[10.5px] font-semibold capitalize text-[#5c6572]">
+                        {trip.paymentMethod}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between border-t border-[#f0ebe1] pt-2 text-[11.5px] text-[#5c6572]">
+                    <span className="truncate">
+                      {trip.driverName} ·{' '}
+                      <span className="font-mono">{trip.vehicleNumber}</span>
+                    </span>
+                    {trip.rating ? (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#9e680a]">
+                        <Star className="h-3 w-3 fill-[#e2a83d] text-[#e2a83d]" aria-hidden="true" />
+                        {trip.rating}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 text-[#8a919c]">Unrated</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -1863,8 +2809,7 @@ export function CustomerDashboard({
           <div className="mt-5 divide-y divide-[#f0ebe1] rounded-[16px] border border-[#ece6da] bg-white">
             {[
               { label: 'Saved places', detail: profile?.homeLandmark || 'None added' },
-              { label: 'Preferred auto / wishlist', detail: 'Coming soon' },
-              { label: 'Language', detail: profile?.language === 'ta' ? 'Tamil' : 'English' },
+              { label: 'Emergency contact', detail: 'Add contact' },
               { label: 'Support', detail: 'Melvisharam help desk' },
             ].map((item) => (
               <div key={item.label} className="flex items-center justify-between px-4 py-3.5">

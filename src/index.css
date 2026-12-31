@@ -427,6 +427,128 @@
   align-items: center;
 }
 
+@keyframes bidBubblePop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.76);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes statusDotPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.anim-status-dot {
+  animation: statusDotPulse 1.6s ease-in-out infinite;
+}
+
+.farebolo-bid-bubble {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 11px;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #0f1c2d;
+  border: 1.5px solid #e6e0d4;
+  box-shadow: 0 6px 16px -6px rgba(15, 28, 45, 0.32), 0 1px 3px rgba(15, 28, 45, 0.12);
+  font-family: var(--font-auth);
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease,
+    border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+  animation: bidBubblePop 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.farebolo-bid-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  background: #ffffff;
+  border-right: 1.5px solid #e6e0d4;
+  border-bottom: 1.5px solid #e6e0d4;
+  transform: translateX(-50%) rotate(45deg);
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.farebolo-bid-bubble:hover {
+  transform: translateY(-2px) scale(1.04);
+  border-color: #e2a83d;
+}
+
+.farebolo-bid-bubble.is-selected {
+  background: #0f1c2d;
+  color: #fdf3dc;
+  border-color: #e2a83d;
+  border-width: 2px;
+  transform: translateY(-3px) scale(1.12);
+  box-shadow: 0 0 0 4px rgba(226, 168, 61, 0.28), 0 10px 22px -6px rgba(15, 28, 45, 0.42);
+}
+
+.farebolo-bid-bubble.is-selected::after {
+  background: #0f1c2d;
+  border-right: 2px solid #e2a83d;
+  border-bottom: 2px solid #e2a83d;
+}
+
+.farebolo-auto-marker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+}
+
+.farebolo-auto-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: rgba(37, 99, 235, 0.2);
+  animation: gpsPulse 2s ease-out infinite;
+}
+
+.farebolo-auto-badge {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: #0f1c2d;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 6px 16px -4px rgba(15, 28, 45, 0.45);
+}
+
+.farebolo-auto-badge.is-arriving {
+  border-color: #e2a83d;
+}
+
 .anim-route-draw {
   stroke-dasharray: 380;
   animation: routeDraw 550ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -452,7 +574,13 @@
   .anim-otp-box-pop,
   .anim-check-ring,
   .anim-gps-pulse,
-  .anim-route-draw {
+  .anim-route-draw,
+  .anim-status-dot,
+  .farebolo-auto-halo {
+    animation: none;
+  }
+
+  .farebolo-bid-bubble {
     animation: none;
   }
 

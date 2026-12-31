@@ -587,10 +587,12 @@ export default function App() {
               )}
               {screen === 'dashboard' && (
                 <>
-                  <p className="font-semibold text-[#f4f8fc]">Customer Dashboard</p>
+                  <p className="font-semibold text-[#f4f8fc]">Customer Dashboard &amp; Live Bids</p>
                   <p>
-                    Search a place or tap directly on the map to zoom into the route and view
-                    distance &amp; ETA details above the nav bar.
+                    Search a place or tap on the map, add an optional pickup note, then tap{' '}
+                    <span className="font-semibold text-[#e2a83d]">Find Autos</span> to watch live
+                    amount-only bid bubbles pop in. Zoom in on the cluster and tap any bubble to
+                    preview and confirm a driver.
                   </p>
                 </>
               )}

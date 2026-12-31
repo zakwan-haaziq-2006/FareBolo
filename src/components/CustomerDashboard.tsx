@@ -12,6 +12,7 @@ import {
   Banknote,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Compass,
@@ -377,10 +378,15 @@ function DriverAvatar({
 }: {
   name: string;
   avatarUrl?: string;
-  size?: 'md' | 'sm';
+  size?: 'md' | 'sm' | 'lg';
 }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const dim = size === 'sm' ? 'h-11 w-11 text-[13px]' : 'h-12 w-12 text-[14px]';
+  const dim =
+    size === 'sm'
+      ? 'h-11 w-11 text-[13px]'
+      : size === 'lg'
+        ? 'h-[68px] w-[68px] text-[20px]'
+        : 'h-12 w-12 text-[14px]';
 
   if (avatarUrl && !imgFailed) {
     return (
@@ -388,7 +394,7 @@ function DriverAvatar({
         src={avatarUrl}
         alt={name}
         onError={() => setImgFailed(true)}
-        className={`${dim} shrink-0 rounded-full border-2 border-[#e2a83d]/70 object-cover ring-2 ring-[#0f1c2d]/10`}
+        className={`${dim} shrink-0 rounded-full border-2 border-[#e2a83d]/80 object-cover ring-[3px] ring-[#0f1c2d]/8`}
       />
     );
   }
@@ -396,7 +402,7 @@ function DriverAvatar({
   return (
     <div
       aria-hidden="true"
-      className={`${dim} flex shrink-0 items-center justify-center rounded-full border-2 border-[#e2a83d] bg-[#fdf3dc] font-semibold tracking-[-0.01em] text-[#0f1c2d] ring-2 ring-[#0f1c2d]/8`}
+      className={`${dim} flex shrink-0 items-center justify-center rounded-full border-[2.5px] border-[#e2a83d] bg-gradient-to-br from-[#fff9eb] to-[#fbecc2] font-bold tracking-[-0.02em] text-[#0f1c2d] shadow-[inset_0_1px_2px_rgba(255,255,255,0.8)] ring-[3px] ring-[#0f1c2d]/6`}
     >
       {getDriverInitials(name)}
     </div>
@@ -2020,59 +2026,103 @@ export function CustomerDashboard({
             </div>
           )}
 
-          {/* Selected Bid Preview Card (C8) */}
+          {/* Selected Bid Preview Card (C8) — sculpted dome arch matching handwritten sketch */}
           {ridePhase === 'bidding' && selectedBid && (
             <div
-              className="anim-card-slide-up absolute inset-x-3 z-[495] rounded-[22px] border border-[#e6e0d4] bg-white/98 p-4 shadow-[0_20px_44px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md"
-              style={{ bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
+              className="anim-card-slide-up absolute inset-x-0 bottom-0 z-[495]"
               role="region"
               aria-label={`Selected driver ${selectedBid.driverName}`}
             >
-              <button
-                type="button"
-                onClick={() => setSelectedBidId(null)}
-                aria-label="Close driver preview"
-                className="absolute right-3 top-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#66707d] transition-colors hover:bg-[#efe9dc] hover:text-[#0f1c2d]"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+              <div className="relative pt-[46px]">
+                {/* Floating sculpted dome arch rising seamlessly out of the top-left of the card */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-4 top-0 z-10 h-[92px] w-[92px] rounded-full border border-[#e6e0d4] bg-white shadow-[0_-10px_28px_-12px_rgba(15,28,45,0.22)]"
+                />
+                {/* Soft amber arc highlight cradling the top of the dome */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-[22px] top-[6px] z-20 h-[80px] w-[80px] rounded-full border-t-2 border-[#e2a83d]/45"
+                />
 
-              <div className="flex items-center gap-3 pr-7">
-                {/* Left: Circular driver photo with amber/navy ring and fallback initials */}
-                <DriverAvatar name={selectedBid.driverName} avatarUrl={selectedBid.avatarUrl} />
+                {/* Main bottom card surface */}
+                <div
+                  className="relative z-10 rounded-t-[26px] border-t border-[#e6e0d4] bg-white/98 px-5 pt-3.5 shadow-[0_-14px_40px_-14px_rgba(15,28,45,0.26)] backdrop-blur-md"
+                  style={{ paddingBottom: 'max(1.125rem, env(safe-area-inset-bottom))' }}
+                >
+                  {/* Seamless bridge mask blending dome base into the card top edge */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-[1px] left-[17px] h-[16px] w-[90px] bg-white"
+                  />
 
-                {/* Middle: Driver name, vehicle reg #, star rating */}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-semibold leading-tight text-[#0f1c2d]">
-                    {selectedBid.driverName}
-                  </p>
-                  <p className="mt-1 font-mono text-[11.5px] font-medium tracking-[0.02em] text-[#5c6572] tabular-nums">
-                    {selectedBid.vehicleNumber}
-                  </p>
-                  <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#fdf3dc] px-2 py-0.5 text-[11px] font-semibold text-[#9e680a] tabular-nums">
-                    <Star className="h-3 w-3 fill-[#e2a83d] text-[#e2a83d]" aria-hidden="true" />
-                    <span>{selectedBid.rating.toFixed(1)}</span>
+                  {/* Circular avatar nestled proudly inside the arch */}
+                  <div className="absolute -top-[34px] left-[28px] z-20 rounded-full bg-white p-0 shadow-[0_10px_22px_-8px_rgba(15,28,45,0.28)]">
+                    <DriverAvatar
+                      name={selectedBid.driverName}
+                      avatarUrl={selectedBid.avatarUrl}
+                      size="lg"
+                    />
+                  </div>
+
+                  {/* Subtle close button floating on the top-right edge */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBidId(null)}
+                    aria-label="Close driver preview"
+                    className="absolute right-4 top-3.5 z-20 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#66707d] transition-colors hover:bg-[#efe9dc] hover:text-[#0f1c2d]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+
+                  {/* Top row beside the dome: Full driver name */}
+                  <div className="flex min-h-[38px] items-center pl-[94px] pr-8">
+                    <p className="text-[20px] font-bold leading-tight tracking-[-0.025em] text-[#0f1c2d]">
+                      {selectedBid.driverName}
+                    </p>
+                  </div>
+
+                  {/* Middle row matching sketch: Rating + Vehicle on left, Fare + ETA on right */}
+                  <div className="mt-3.5 flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#fdf3dc] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#9e680a] tabular-nums">
+                        <Star
+                          className="h-3 w-3 fill-[#e2a83d] text-[#e2a83d]"
+                          aria-hidden="true"
+                        />
+                        <span>{selectedBid.rating.toFixed(1)}</span>
+                      </span>
+                      <span className="rounded-md bg-[#f5f3ee] px-2 py-0.5 font-mono text-[11.5px] font-semibold tracking-[0.03em] text-[#3d4756] tabular-nums">
+                        {selectedBid.vehicleNumber}
+                      </span>
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      <p className="text-[22px] font-bold leading-none tracking-[-0.03em] text-[#0f1c2d] tabular-nums">
+                        {formatRupees(selectedBid.farePaise)}
+                      </p>
+                      <p className="mt-1 text-[11px] font-medium text-[#66707d] tabular-nums">
+                        {selectedBid.etaMin} min away
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Centered sleek pill CTA matching sketch */}
+                  <div className="mt-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleSelectForReview}
+                      className="inline-flex h-[46px] w-[72%] max-w-[240px] cursor-pointer items-center justify-center gap-2 rounded-full bg-[#0f1c2d] px-6 text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_10px_22px_-8px_rgba(15,28,45,0.48)] transition-[transform,background-color] duration-150 hover:bg-[#192b43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e2a83d] active:scale-[0.98]"
+                    >
+                      <span>Select</span>
+                      <ChevronRight
+                        className="h-4 w-4 stroke-[2.4] text-[#e2a83d]"
+                        aria-hidden="true"
+                      />
+                    </button>
                   </div>
                 </div>
-
-                {/* Right: Prominent quoted fare & pickup ETA */}
-                <div className="shrink-0 text-right">
-                  <p className="text-[22px] font-bold leading-none tracking-[-0.03em] text-[#0f1c2d] tabular-nums">
-                    {formatRupees(selectedBid.farePaise)}
-                  </p>
-                  <p className="mt-1.5 text-[11.5px] font-medium text-[#5c6572] tabular-nums">
-                    {selectedBid.etaMin} min away
-                  </p>
-                </div>
               </div>
-
-              <button
-                type="button"
-                onClick={handleSelectForReview}
-                className="mt-3.5 inline-flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-[13px] bg-[#0f1c2d] text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_8px_18px_-8px_rgba(15,28,45,0.45)] transition-[transform,background-color] duration-150 hover:bg-[#18293f] active:scale-[0.985]"
-              >
-                <span>Select</span>
-              </button>
             </div>
           )}
 

@@ -3,10 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
+  ArrowLeft,
+  CheckCircle2,
   Clock,
   Compass,
   Home as HomeIcon,
@@ -15,7 +17,9 @@ import {
   Menu as MenuIcon,
   Navigation,
   ReceiptText,
+  RotateCcw,
   ShieldCheck,
+  Star,
   X,
 } from 'lucide-react';
 import { formatIndianPhone } from './AuthScreens';
@@ -29,6 +33,29 @@ export interface PlaceOption {
   lng: number;
   recent?: boolean;
 }
+
+/**
+ * Privacy rule (backend integration contract):
+ * Driver bids are strictly private to the requesting customer. Only the customer
+ * receives all competing bid bubbles; drivers must never see competing bids or
+ * other auto-rickshaws' details.
+ */
+export interface DriverBid {
+  id: string;
+  driverId: string;
+  driverName: string;
+  avatarUrl?: string;
+  vehicleNumber: string; // e.g., "TN 73 AB 4521"
+  rating: number; // e.g., 4.8
+  farePaise: number; // integer paise per PRD (e.g., 6000 -> ₹60)
+  etaMin: number; // estimated pickup time in minutes
+  lat: number;
+  lng: number;
+  createdAt: number;
+  status: 'active' | 'withdrawn' | 'expired' | 'selected';
+}
+
+type RidePhase = 'idle' | 'bidding' | 'confirmed';
 
 const DEFAULT_CURRENT_LOCATION: PlaceOption = {
   id: 'gps-current',
@@ -108,6 +135,239 @@ interface CustomerDashboardProps {
   phoneDigits: string;
   profile: CustomerProfile | null;
   onReplayOnboarding: () => void;
+  onConfirmDriver?: (bid: DriverBid, pickupNote: string) => void;
+}
+
+const MELVISHARAM_BUS_STAND = { lat: 12.9261, lng: 79.2351 };
+
+function formatRupees(farePaise: number): string {
+  const rupees = farePaise / 100;
+  return Number.isInteger(rupees) ? `₹${rupees}` : `₹${rupees.toFixed(2)}`;
+}
+
+function getDriverInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'FB';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+interface MockBidTemplate {
+  id: string;
+  driverId: string;
+  driverName: string;
+  vehicleNumber: string;
+  rating: number;
+  fareDeltaRupees: number;
+  etaMin: number;
+  // Offset relative to Melvisharam Bus Stand cluster center or nearby streets
+  lat: number;
+  lng: number;
+  delayMs: number;
+  withdrawAfterMs?: number;
+}
+
+// 6 verified mock auto drivers around Melvisharam.
+// Three are placed tightly around Melvisharam Bus Stand so they cluster at default
+// zoom (~15) and separate cleanly when zooming in (17–19).
+const MOCK_BID_TEMPLATES: MockBidTemplate[] = [
+  {
+    id: 'bid-1',
+    driverId: 'drv-101',
+    driverName: 'Karthik Raja',
+    vehicleNumber: 'TN 73 AB 4521',
+    rating: 4.8,
+    fareDeltaRupees: 5,
+    etaMin: 3,
+    lat: 12.92612,
+    lng: 79.23502,
+    delayMs: 1100,
+  },
+  {
+    id: 'bid-2',
+    driverId: 'drv-102',
+    driverName: 'Mohammed Irfan',
+    vehicleNumber: 'TN 73 C 1894',
+    rating: 4.7,
+    fareDeltaRupees: 10,
+    etaMin: 4,
+    lat: 12.92495,
+    lng: 79.23895,
+    delayMs: 1850,
+  },
+  {
+    id: 'bid-3',
+    driverId: 'drv-103',
+    driverName: 'Senthil Kumar',
+    vehicleNumber: 'TN 73 D 3042',
+    rating: 4.9,
+    fareDeltaRupees: -5, // Lowest fare in the simulated batch
+    etaMin: 2,
+    lat: 12.92572,
+    lng: 79.23548,
+    delayMs: 2650,
+  },
+  {
+    id: 'bid-4',
+    driverId: 'drv-104',
+    driverName: 'Murugan S.',
+    vehicleNumber: 'TN 73 A 7718',
+    rating: 4.6,
+    fareDeltaRupees: 15,
+    etaMin: 5,
+    lat: 12.92935,
+    lng: 79.23295,
+    delayMs: 3400,
+    // Simulated edge case: driver withdraws / goes offline after ~16s
+    withdrawAfterMs: 16500,
+  },
+  {
+    id: 'bid-5',
+    driverId: 'drv-105',
+    driverName: 'Faisal Ahmed',
+    vehicleNumber: 'TN 73 B 6209',
+    rating: 4.8,
+    fareDeltaRupees: 0,
+    etaMin: 3,
+    lat: 12.92652,
+    lng: 79.23556,
+    delayMs: 4150,
+  },
+  {
+    id: 'bid-6',
+    driverId: 'drv-106',
+    driverName: 'Vijay Anand',
+    vehicleNumber: 'TN 73 E 9153',
+    rating: 4.7,
+    fareDeltaRupees: 5,
+    etaMin: 4,
+    lat: 12.92712,
+    lng: 79.23818,
+    delayMs: 4850,
+  },
+];
+
+function buildScheduledBids(
+  fromPlace: PlaceOption,
+  distanceKm: number,
+): Array<{ bid: Omit<DriverBid, 'createdAt' | 'status'>; delayMs: number; withdrawAfterMs?: number }> {
+  const baseRupees = Math.max(40, Math.round((28 + distanceKm * 18) / 5) * 5);
+  const nearMelvisharam =
+    haversineKm(fromPlace, { ...DEFAULT_CURRENT_LOCATION, ...MELVISHARAM_BUS_STAND }) <= 4;
+  const latShift = nearMelvisharam ? 0 : fromPlace.lat - MELVISHARAM_BUS_STAND.lat;
+  const lngShift = nearMelvisharam ? 0 : fromPlace.lng - MELVISHARAM_BUS_STAND.lng;
+
+  return MOCK_BID_TEMPLATES.map((tpl) => {
+    const rupees = Math.max(30, baseRupees + tpl.fareDeltaRupees);
+    return {
+      bid: {
+        id: tpl.id,
+        driverId: tpl.driverId,
+        driverName: tpl.driverName,
+        vehicleNumber: tpl.vehicleNumber,
+        rating: tpl.rating,
+        farePaise: rupees * 100,
+        etaMin: tpl.etaMin,
+        lat: tpl.lat + latShift,
+        lng: tpl.lng + lngShift,
+      },
+      delayMs: tpl.delayMs,
+      withdrawAfterMs: tpl.withdrawAfterMs,
+    };
+  });
+}
+
+// STRICT rule: bid bubbles display ONLY the quoted fare amount (e.g., ₹60).
+// No driver name, photo, vehicle number, or ETA may appear on the map bubble.
+function buildBidMarkerHtml(
+  bid: DriverBid,
+  isLowest: boolean,
+  isSelected: boolean,
+  animateEnter: boolean,
+  isWithdrawing: boolean,
+): string {
+  const amountText = formatRupees(bid.farePaise);
+  const markerClasses = [
+    'farebolo-bid-marker',
+    animateEnter ? 'farebolo-bid-marker--enter' : '',
+    isWithdrawing ? 'farebolo-bid-marker--exit' : '',
+    isSelected ? 'farebolo-bid-marker--selected' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const bubbleClasses = [
+    'farebolo-bid-bubble',
+    isSelected
+      ? 'farebolo-bid-bubble--selected'
+      : isLowest
+        ? 'farebolo-bid-bubble--lowest'
+        : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const stemClasses = [
+    'farebolo-bid-stem',
+    isSelected
+      ? 'farebolo-bid-stem--selected'
+      : isLowest
+        ? 'farebolo-bid-stem--lowest'
+        : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const ariaLabel = isSelected
+    ? `Selected bid ${amountText}`
+    : isLowest
+      ? `Lowest bid ${amountText}`
+      : `Bid ${amountText}`;
+  const lowestDot =
+    isLowest && !isSelected
+      ? '<span class="farebolo-bid-lowest-dot" aria-hidden="true"></span>'
+      : '';
+
+  return `<div class="${markerClasses}" role="button" tabindex="0" aria-label="${ariaLabel}"><div class="farebolo-bid-marker-inner"><span class="${bubbleClasses}">${amountText}${lowestDot}</span><span class="${stemClasses}" aria-hidden="true"></span><span class="farebolo-bid-anchor-dot" aria-hidden="true"></span></div></div>`;
+}
+
+function createConfirmedAutoIcon(): L.DivIcon {
+  return L.divIcon({
+    className: 'farebolo-bid-icon-root',
+    html: `<div class="farebolo-confirmed-auto-marker"><span class="farebolo-confirmed-auto-pulse" aria-hidden="true"></span><span class="farebolo-confirmed-auto-pill" aria-label="Confirmed auto driver"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14"/><path d="M7 11l1.5-5h7L17 11"/><rect x="4" y="11" width="16" height="6" rx="2"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg></span></div>`,
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
+  });
+}
+
+function DriverAvatar({
+  name,
+  avatarUrl,
+  size = 'md',
+}: {
+  name: string;
+  avatarUrl?: string;
+  size?: 'md' | 'sm';
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const dim = size === 'sm' ? 'h-11 w-11 text-[13px]' : 'h-12 w-12 text-[14px]';
+
+  if (avatarUrl && !imgFailed) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name}
+        onError={() => setImgFailed(true)}
+        className={`${dim} shrink-0 rounded-full border-2 border-[#e2a83d]/70 object-cover ring-2 ring-[#0f1c2d]/10`}
+      />
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className={`${dim} flex shrink-0 items-center justify-center rounded-full border-2 border-[#e2a83d] bg-[#fdf3dc] font-semibold tracking-[-0.01em] text-[#0f1c2d] ring-2 ring-[#0f1c2d]/8`}
+    >
+      {getDriverInitials(name)}
+    </div>
+  );
 }
 
 function haversineKm(a: PlaceOption, b: PlaceOption): number {
@@ -164,6 +424,7 @@ export function CustomerDashboard({
   phoneDigits,
   profile,
   onReplayOnboarding,
+  onConfirmDriver,
 }: CustomerDashboardProps) {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [currentLoc, setCurrentLoc] = useState<PlaceOption>(DEFAULT_CURRENT_LOCATION);
@@ -172,6 +433,18 @@ export function CustomerDashboard({
   const [fromQuery, setFromQuery] = useState(DEFAULT_CURRENT_LOCATION.name);
   const [toQuery, setToQuery] = useState('');
   const [activeField, setActiveField] = useState<ActiveField>(null);
+  const [pickupNote, setPickupNote] = useState('');
+
+  // Live bidding state (C7 + C8)
+  const [ridePhase, setRidePhase] = useState<RidePhase>('idle');
+  const [biddingSession, setBiddingSession] = useState(0);
+  const [bids, setBids] = useState<DriverBid[]>([]);
+  const [selectedBidId, setSelectedBidId] = useState<string | null>(null);
+  const [confirmedBid, setConfirmedBid] = useState<DriverBid | null>(null);
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [hasSearchWindowEnded, setHasSearchWindowEnded] = useState(false);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
 
   const [liveResults, setLiveResults] = useState<PlaceOption[]>([]);
   const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
@@ -194,6 +467,66 @@ export function CustomerDashboard({
   const routeLineRef = useRef<L.Polyline | null>(null);
   const routeGlowRef = useRef<L.Polyline | null>(null);
 
+  const bidMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const animatedBidIdsRef = useRef<Set<string>>(new Set());
+  const removalTimersRef = useRef<Map<string, number>>(new Map());
+  const bidScheduleTimersRef = useRef<number[]>([]);
+  const confirmedMarkerRef = useRef<L.Marker | null>(null);
+  const confirmLockRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+  const ridePhaseRef = useRef<RidePhase>('idle');
+  const selectedBidIdRef = useRef<string | null>(null);
+  const handleSelectBidRef = useRef<(bidId: string) => void>(() => {});
+
+  useEffect(() => {
+    ridePhaseRef.current = ridePhase;
+  }, [ridePhase]);
+
+  useEffect(() => {
+    selectedBidIdRef.current = selectedBidId;
+  }, [selectedBidId]);
+
+  const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setStatusToast(message);
+    toastTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null);
+      toastTimerRef.current = null;
+    }, 2800);
+  }, []);
+
+  const clearBidTimers = useCallback(() => {
+    bidScheduleTimersRef.current.forEach((id) => window.clearTimeout(id));
+    bidScheduleTimersRef.current = [];
+    removalTimersRef.current.forEach((id) => window.clearTimeout(id));
+    removalTimersRef.current.clear();
+  }, []);
+
+  const clearBidMarkers = useCallback(() => {
+    bidMarkersRef.current.forEach((marker) => marker.remove());
+    bidMarkersRef.current.clear();
+    animatedBidIdsRef.current.clear();
+  }, []);
+
+  const clearConfirmedMarker = useCallback(() => {
+    if (confirmedMarkerRef.current) {
+      confirmedMarkerRef.current.remove();
+      confirmedMarkerRef.current = null;
+    }
+  }, []);
+
+  // Cleanup timers on unmount
+  useEffect(() => {
+    return () => {
+      clearBidTimers();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, [clearBidTimers]);
+
   // Initialize Leaflet + OpenStreetMap whenever Home tab is mounted
   useEffect(() => {
     if (activeTab !== 'home' || !mapContainerRef.current) return;
@@ -211,8 +544,16 @@ export function CustomerDashboard({
         '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
     }).addTo(map);
 
-    // Let users tap directly on the map to set their destination and route immediately
+    // Tap behavior depends on current ride phase
     map.on('click', (e: L.LeafletMouseEvent) => {
+      if (ridePhaseRef.current === 'bidding') {
+        setSelectedBidId(null);
+        return;
+      }
+      if (ridePhaseRef.current === 'confirmed') {
+        return;
+      }
+
       const { lat, lng } = e.latlng;
       const label = 'Pinned destination';
       const pinned: PlaceOption = {
@@ -277,6 +618,8 @@ export function CustomerDashboard({
 
     return () => {
       window.clearTimeout(resizeTimer);
+      clearBidMarkers();
+      clearConfirmedMarker();
       map.remove();
       mapRef.current = null;
       pickupMarkerRef.current = null;
@@ -383,8 +726,8 @@ export function CustomerDashboard({
       }
 
       map.fitBounds(L.latLngBounds(latlngs), {
-        paddingTopLeft: [40, 148],
-        paddingBottomRight: [40, 132],
+        paddingTopLeft: [40, ridePhaseRef.current === 'idle' ? 148 : 112],
+        paddingBottomRight: [40, ridePhaseRef.current === 'idle' ? 210 : 148],
         maxZoom: 17,
         animate: true,
       });
@@ -605,6 +948,300 @@ export function CustomerDashboard({
       : estimateTrip(fromPlace, toPlace)
     : null;
 
+  const activeBids = useMemo(
+    () => bids.filter((bid) => bid.status === 'active' || bid.status === 'selected'),
+    [bids],
+  );
+
+  const lowestBidId = useMemo(() => {
+    if (activeBids.length === 0) return null;
+    let lowest = activeBids[0];
+    for (let i = 1; i < activeBids.length; i += 1) {
+      if (activeBids[i].farePaise < lowest.farePaise) {
+        lowest = activeBids[i];
+      }
+    }
+    return lowest.id;
+  }, [activeBids]);
+
+  const selectedBid = useMemo(
+    () => activeBids.find((bid) => bid.id === selectedBidId) ?? null,
+    [activeBids, selectedBidId],
+  );
+
+  handleSelectBidRef.current = (bidId: string) => {
+    if (ridePhaseRef.current !== 'bidding') return;
+    setSelectedBidId(bidId);
+  };
+
+  // Keep map tiles filling container cleanly when bottom nav hides/shows across ride phases
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || activeTab !== 'home') return;
+    const raf = window.requestAnimationFrame(() => map.invalidateSize());
+    const timer = window.setTimeout(() => map.invalidateSize(), 260);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [ridePhase, activeTab]);
+
+  // Simulate staggered live bids arriving around Melvisharam when entering BIDDING mode
+  useEffect(() => {
+    if (ridePhase !== 'bidding' || !toPlace) return;
+
+    clearBidTimers();
+    clearBidMarkers();
+    clearConfirmedMarker();
+    setBids([]);
+    setSelectedBidId(null);
+    setHasSearchWindowEnded(false);
+
+    const estKm = realRoute
+      ? Number.parseFloat(realRoute.distanceKm)
+      : Number.parseFloat(estimateTrip(fromPlace, toPlace).distanceKm);
+    const schedule = buildScheduledBids(fromPlace, Number.isFinite(estKm) ? estKm : 1.5);
+
+    schedule.forEach(({ bid: template, delayMs, withdrawAfterMs }) => {
+      const arriveTimer = window.setTimeout(() => {
+        if (ridePhaseRef.current !== 'bidding') return;
+        const created: DriverBid = {
+          ...template,
+          createdAt: Date.now(),
+          status: 'active',
+        };
+        setBids((prev) => {
+          if (prev.some((item) => item.id === created.id)) return prev;
+          return [...prev, created];
+        });
+      }, delayMs);
+      bidScheduleTimersRef.current.push(arriveTimer);
+
+      if (withdrawAfterMs) {
+        const withdrawTimer = window.setTimeout(() => {
+          if (ridePhaseRef.current !== 'bidding') return;
+          setBids((prev) => {
+            const target = prev.find((item) => item.id === template.id && item.status === 'active');
+            if (!target) return prev;
+            return prev.map((item) =>
+              item.id === template.id ? { ...item, status: 'withdrawn' } : item,
+            );
+          });
+          if (selectedBidIdRef.current === template.id) {
+            setSelectedBidId(null);
+          }
+          showToast('A driver withdrew their bid');
+        }, delayMs + withdrawAfterMs);
+        bidScheduleTimersRef.current.push(withdrawTimer);
+      }
+    });
+
+    // Mark initial discovery window complete once all scheduled bids have had time to land
+    const searchEndTimer = window.setTimeout(() => {
+      setHasSearchWindowEnded(true);
+    }, 6200);
+    bidScheduleTimersRef.current.push(searchEndTimer);
+
+    // Frame both the route and the nearby Melvisharam bid cluster clearly
+    const map = mapRef.current;
+    if (map) {
+      const pts: L.LatLngExpression[] = [
+        [fromPlace.lat, fromPlace.lng],
+        [toPlace.lat, toPlace.lng],
+        ...schedule.map((s) => [s.bid.lat, s.bid.lng] as [number, number]),
+      ];
+      map.fitBounds(L.latLngBounds(pts), {
+        paddingTopLeft: [46, 112],
+        paddingBottomRight: [46, 108],
+        maxZoom: 16,
+        animate: true,
+      });
+    }
+
+    return () => {
+      clearBidTimers();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ridePhase, biddingSession]);
+
+  // Synchronize custom Leaflet L.divIcon bid bubbles on the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || activeTab !== 'home') return;
+
+    if (ridePhase !== 'bidding') {
+      clearBidMarkers();
+      return;
+    }
+
+    const activeIds = new Set(bids.map((b) => b.id));
+
+    // Remove stale markers no longer in state
+    bidMarkersRef.current.forEach((marker, id) => {
+      if (!activeIds.has(id)) {
+        marker.remove();
+        bidMarkersRef.current.delete(id);
+        animatedBidIdsRef.current.delete(id);
+      }
+    });
+
+    bids.forEach((bid) => {
+      const isLowest = bid.id === lowestBidId;
+      const isSelected = bid.id === selectedBidId;
+      const isWithdrawing = bid.status === 'withdrawn' || bid.status === 'expired';
+      const zOffset = isSelected ? 1000 : isLowest ? 260 : 120;
+
+      const existing = bidMarkersRef.current.get(bid.id);
+      if (!existing) {
+        if (isWithdrawing) return;
+        const animateEnter = !animatedBidIdsRef.current.has(bid.id);
+        animatedBidIdsRef.current.add(bid.id);
+
+        const icon = L.divIcon({
+          className: 'farebolo-bid-icon-root',
+          html: buildBidMarkerHtml(bid, isLowest, isSelected, animateEnter, false),
+          iconSize: [72, 44],
+          iconAnchor: [36, 42],
+        });
+
+        const marker = L.marker([bid.lat, bid.lng], {
+          icon,
+          zIndexOffset: zOffset,
+          interactive: true,
+          bubblingMouseEvents: false,
+        }).addTo(map);
+
+        marker.on('click', (e: L.LeafletMouseEvent) => {
+          L.DomEvent.stopPropagation(e);
+          handleSelectBidRef.current(bid.id);
+        });
+
+        const markerEl = marker.getElement();
+        if (markerEl) {
+          markerEl.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              e.stopPropagation();
+              handleSelectBidRef.current(bid.id);
+            }
+          });
+        }
+
+        bidMarkersRef.current.set(bid.id, marker);
+      } else {
+        existing.setLatLng([bid.lat, bid.lng]);
+        existing.setZIndexOffset(zOffset);
+        const el = existing.getElement();
+        if (el) {
+          el.innerHTML = buildBidMarkerHtml(bid, isLowest, isSelected, false, isWithdrawing);
+        }
+
+        if (isWithdrawing && !removalTimersRef.current.has(bid.id)) {
+          const removeTimer = window.setTimeout(() => {
+            const m = bidMarkersRef.current.get(bid.id);
+            if (m) {
+              m.remove();
+              bidMarkersRef.current.delete(bid.id);
+            }
+            animatedBidIdsRef.current.delete(bid.id);
+            removalTimersRef.current.delete(bid.id);
+            setBids((prev) => prev.filter((item) => item.id !== bid.id));
+          }, 380);
+          removalTimersRef.current.set(bid.id, removeTimer);
+        }
+      }
+    });
+  }, [bids, lowestBidId, selectedBidId, ridePhase, activeTab, clearBidMarkers]);
+
+  // Show confirmed driver marker once user confirms a bid
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || activeTab !== 'home') return;
+
+    if (ridePhase !== 'confirmed' || !confirmedBid) {
+      clearConfirmedMarker();
+      return;
+    }
+
+    if (confirmedMarkerRef.current) {
+      confirmedMarkerRef.current.setLatLng([confirmedBid.lat, confirmedBid.lng]);
+    } else {
+      confirmedMarkerRef.current = L.marker([confirmedBid.lat, confirmedBid.lng], {
+        icon: createConfirmedAutoIcon(),
+        zIndexOffset: 900,
+      }).addTo(map);
+    }
+
+    map.fitBounds(
+      L.latLngBounds([
+        [fromPlace.lat, fromPlace.lng],
+        [confirmedBid.lat, confirmedBid.lng],
+      ]),
+      {
+        paddingTopLeft: [56, 120],
+        paddingBottomRight: [56, 220],
+        maxZoom: 17,
+        animate: true,
+      },
+    );
+  }, [ridePhase, confirmedBid, fromPlace, activeTab, clearConfirmedMarker]);
+
+  const handleFindAutos = () => {
+    if (!toPlace) return;
+    confirmLockRef.current = false;
+    setIsConfirming(false);
+    setConfirmedBid(null);
+    setShowCancelConfirm(false);
+    setActiveField(null);
+    setRidePhase('bidding');
+    setBiddingSession((prev) => prev + 1);
+  };
+
+  const handleRetryBidding = () => {
+    confirmLockRef.current = false;
+    setIsConfirming(false);
+    setBiddingSession((prev) => prev + 1);
+  };
+
+  const handleExitToRoutePreview = () => {
+    clearBidTimers();
+    clearBidMarkers();
+    clearConfirmedMarker();
+    confirmLockRef.current = false;
+    setIsConfirming(false);
+    setShowCancelConfirm(false);
+    setSelectedBidId(null);
+    setConfirmedBid(null);
+    setBids([]);
+    setHasSearchWindowEnded(false);
+    setRidePhase('idle');
+  };
+
+  const handleResetAfterRide = () => {
+    handleExitToRoutePreview();
+    setToPlace(null);
+    setToQuery('');
+    setPickupNote('');
+  };
+
+  const handleConfirmDriver = () => {
+    // Atomic double-tap lock
+    if (!selectedBid || confirmLockRef.current || ridePhaseRef.current !== 'bidding') return;
+    confirmLockRef.current = true;
+    setIsConfirming(true);
+
+    const chosen: DriverBid = { ...selectedBid, status: 'selected' };
+    clearBidTimers();
+    clearBidMarkers();
+    setBids([chosen]);
+    setConfirmedBid(chosen);
+    setSelectedBidId(null);
+    setShowCancelConfirm(false);
+    setRidePhase('confirmed');
+    setIsConfirming(false);
+    onConfirmDriver?.(chosen, pickupNote.trim());
+  };
+
   return (
     <div className="font-auth anim-screen-in relative flex h-full w-full flex-col overflow-hidden bg-[#f3efe6] text-[#0f1c2d]">
       {/* HOME: Live OpenStreetMap dashboard */}
@@ -617,12 +1254,13 @@ export function CustomerDashboard({
             className="farebolo-map absolute inset-0 z-0 h-full w-full bg-[#f2eee4]"
           />
 
-          {/* Top Floating Location Inputs */}
-          <div
-            ref={searchContainerRef}
-            className="absolute inset-x-0 top-0 z-[500] px-4"
-            style={{ paddingTop: 'max(1.125rem, env(safe-area-inset-top))' }}
-          >
+          {/* Top Floating Location Inputs (idle) OR Compact Live Status Bar (bidding / confirmed) */}
+          {ridePhase === 'idle' ? (
+            <div
+              ref={searchContainerRef}
+              className="absolute inset-x-0 top-0 z-[500] px-4"
+              style={{ paddingTop: 'max(1.125rem, env(safe-area-inset-top))' }}
+            >
             <div className="rounded-[18px] border border-[#e6e0d4] bg-white/95 px-3.5 py-2.5 shadow-[0_12px_32px_-12px_rgba(15,28,45,0.25)] backdrop-blur-md">
               <div className="relative flex items-stretch gap-3">
                 {/* Pickup -> Drop connector indicators */}
@@ -762,10 +1400,78 @@ export function CustomerDashboard({
                 )}
               </div>
             )}
-          </div>
+            </div>
+          ) : (
+            <div
+              className="absolute inset-x-0 top-0 z-[500] px-3.5"
+              style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))' }}
+            >
+              <div className="anim-screen-in flex items-center gap-2.5 rounded-[18px] border border-[#e6e0d4] bg-white/96 px-2.5 py-2.5 shadow-[0_12px_30px_-12px_rgba(15,28,45,0.26)] backdrop-blur-md">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (ridePhase === 'confirmed') {
+                      handleExitToRoutePreview();
+                    } else {
+                      setShowCancelConfirm(true);
+                    }
+                  }}
+                  aria-label={ridePhase === 'confirmed' ? 'Back to route' : 'Cancel ride request'}
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#0f1c2d] transition-colors hover:bg-[#f2ece0] active:scale-[0.95]"
+                >
+                  <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+                </button>
+
+                <div className="min-w-0 flex-1 pr-1">
+                  <p className="truncate text-[13px] font-semibold leading-tight text-[#0f1c2d]">
+                    {fromPlace.name} <span className="font-normal text-[#8a919c]">→</span>{' '}
+                    {toPlace?.name ?? 'Destination'}
+                  </p>
+                  <div className="mt-1 flex items-center gap-2 text-[11.5px] leading-none">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 text-[#5c6572]">
+                      <span
+                        aria-hidden="true"
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          ridePhase === 'confirmed'
+                            ? 'bg-[#1b7a43]'
+                            : activeBids.length === 0 && hasSearchWindowEnded
+                              ? 'bg-[#b42318]'
+                              : 'anim-bid-pulse bg-[#e2a83d]'
+                        }`}
+                      />
+                      <span className="truncate font-medium">
+                        {ridePhase === 'confirmed'
+                          ? 'Driver on the way'
+                          : activeBids.length === 0 && hasSearchWindowEnded
+                            ? 'No bids right now'
+                            : 'Waiting for auto bids…'}
+                      </span>
+                    </span>
+
+                    {ridePhase === 'bidding' && activeBids.length > 0 && (
+                      <>
+                        <span className="h-3 w-px shrink-0 bg-[#e2ddd1]" aria-hidden="true" />
+                        <span className="shrink-0 font-semibold text-[#9e680a] tabular-nums">
+                          {activeBids.length} {activeBids.length === 1 ? 'bid' : 'bids'} received
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {statusToast && (
+                <div className="anim-screen-in mt-2 flex justify-center">
+                  <div className="rounded-full border border-[#e6e0d4] bg-[#0f1c2d]/92 px-3 py-1 text-[11.5px] font-medium text-[#fcfaf4] shadow-[0_8px_18px_-8px_rgba(15,28,45,0.4)]">
+                    {statusToast}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Subtle tip pill in resting state so users know they can also tap the map */}
-          {!toPlace && !activeField && (
+          {ridePhase === 'idle' && !toPlace && !activeField && (
             <div className="pointer-events-none absolute inset-x-0 bottom-7 z-[450] flex justify-center px-4">
               <div className="inline-flex items-center gap-1.5 rounded-full border border-[#e6e0d4] bg-white/92 px-3 py-1 text-[11.5px] font-medium text-[#5c6572] shadow-[0_6px_16px_-8px_rgba(15,28,45,0.2)] backdrop-blur-sm">
                 <MapPin className="h-3 w-3 text-[#9e680a]" aria-hidden="true" />
@@ -778,14 +1484,38 @@ export function CustomerDashboard({
             </div>
           )}
 
+          {/* Searching / 0 bids yet floating pill (keeps map interactive) */}
+          {ridePhase === 'bidding' && activeBids.length === 0 && !hasSearchWindowEnded && (
+            <div
+              className="pointer-events-none absolute inset-x-0 z-[480] flex justify-center px-4"
+              style={{ bottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
+            >
+              <div className="anim-screen-in inline-flex items-center gap-2.5 rounded-full border border-[#e6e0d4] bg-white/96 px-4 py-2.5 text-[13px] font-medium text-[#0f1c2d] shadow-[0_12px_28px_-10px_rgba(15,28,45,0.26)] backdrop-blur-md">
+                <span
+                  aria-hidden="true"
+                  className="anim-bid-pulse h-2.5 w-2.5 rounded-full bg-[#e2a83d] ring-4 ring-[#fdf3dc]"
+                />
+                <span>Finding nearby autos…</span>
+              </div>
+            </div>
+          )}
+
           {/* Minimal recenter button */}
-          {!activeField && (
+          {!activeField && !showCancelConfirm && (
             <button
               type="button"
               onClick={handleRecenter}
               aria-label="Recenter on current location"
               className={`absolute right-4 z-[450] flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-[#e6e0d4] bg-white/95 text-[#0f1c2d] shadow-[0_8px_20px_-8px_rgba(15,28,45,0.24)] transition-[transform,bottom] duration-200 hover:bg-white active:scale-[0.94] ${
-                toPlace ? 'bottom-[118px]' : 'bottom-7'
+                ridePhase === 'idle'
+                  ? toPlace
+                    ? 'bottom-[232px]'
+                    : 'bottom-7'
+                  : ridePhase === 'confirmed'
+                    ? 'bottom-[238px]'
+                    : selectedBid || (activeBids.length === 0 && hasSearchWindowEnded)
+                      ? 'bottom-[198px]'
+                      : 'bottom-16'
               }`}
             >
               <Compass
@@ -795,9 +1525,9 @@ export function CustomerDashboard({
             </button>
           )}
 
-          {/* Route details card pinned above bottom navigation once destination is set */}
-          {toPlace && tripEstimate && !activeField && (
-            <div className="anim-screen-in absolute inset-x-3 bottom-3 z-[480] rounded-[18px] border border-[#e6e0d4] bg-white/98 p-4 shadow-[0_14px_34px_-12px_rgba(15,28,45,0.26)] backdrop-blur-md">
+          {/* Route details + pickup note + Find Autos card (C5 -> C6) */}
+          {ridePhase === 'idle' && toPlace && tripEstimate && !activeField && (
+            <div className="anim-screen-in absolute inset-x-3 bottom-3 z-[480] rounded-[20px] border border-[#e6e0d4] bg-white/98 p-4 shadow-[0_16px_38px_-14px_rgba(15,28,45,0.28)] backdrop-blur-md">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
@@ -846,6 +1576,231 @@ export function CustomerDashboard({
                 >
                   {realRoute ? 'Road route' : 'Estimate'}
                 </span>
+              </div>
+
+              {/* Optional pickup note / landmark */}
+              <div className="mt-3 flex items-center gap-2 rounded-[12px] border border-[#e6e0d4] bg-[#faf8f3] px-3 py-2 focus-within:border-[#e2a83d] focus-within:bg-white">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-[#9e680a]" aria-hidden="true" />
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={pickupNote}
+                  onChange={(e) => setPickupNote(e.target.value)}
+                  placeholder="Pickup note / landmark (e.g., Near main gate)"
+                  aria-label="Pickup note or landmark"
+                  className="w-full min-w-0 bg-transparent text-[12.5px] font-medium text-[#0f1c2d] placeholder:font-normal placeholder:text-[#8a919c] focus:outline-none"
+                />
+                {pickupNote && (
+                  <button
+                    type="button"
+                    onClick={() => setPickupNote('')}
+                    aria-label="Clear pickup note"
+                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#8a919c] hover:text-[#0f1c2d]"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              {/* Primary Find Autos CTA */}
+              <button
+                type="button"
+                onClick={handleFindAutos}
+                className="mt-3 inline-flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-[13px] bg-[#0f1c2d] px-4 text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_8px_18px_-8px_rgba(15,28,45,0.45)] transition-[transform,background-color] duration-150 hover:bg-[#18293f] active:scale-[0.985]"
+              >
+                <Navigation className="h-4 w-4 text-[#e2a83d]" aria-hidden="true" />
+                <span>Find Autos</span>
+              </button>
+            </div>
+          )}
+
+          {/* No bids / retry fallback card */}
+          {ridePhase === 'bidding' && activeBids.length === 0 && hasSearchWindowEnded && (
+            <div
+              className="anim-card-slide-up absolute inset-x-3 z-[490] rounded-[20px] border border-[#e6e0d4] bg-white/98 p-4 shadow-[0_18px_40px_-14px_rgba(15,28,45,0.3)] backdrop-blur-md"
+              style={{ bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
+            >
+              <div className="text-center">
+                <p className="text-[15px] font-semibold text-[#0f1c2d]">No bids right now</p>
+                <p className="mt-1 text-[12.5px] text-[#66707d]">
+                  All nearby autos are busy. Retry to notify drivers again.
+                </p>
+              </div>
+              <div className="mt-3.5 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleExitToRoutePreview}
+                  className="inline-flex h-[44px] flex-1 cursor-pointer items-center justify-center rounded-[13px] border border-[#e6e0d4] bg-[#faf8f3] text-[13.5px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRetryBidding}
+                  className="inline-flex h-[44px] flex-[1.4] cursor-pointer items-center justify-center gap-1.5 rounded-[13px] bg-[#0f1c2d] text-[13.5px] font-semibold text-[#fcfaf4] transition-transform active:scale-[0.985]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-[#e2a83d]" aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Selected Bid Preview Card (C8) */}
+          {ridePhase === 'bidding' && selectedBid && (
+            <div
+              className="anim-card-slide-up absolute inset-x-3 z-[495] rounded-[22px] border border-[#e6e0d4] bg-white/98 p-4 shadow-[0_20px_44px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md"
+              style={{ bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
+              role="region"
+              aria-label={`Selected driver ${selectedBid.driverName}`}
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedBidId(null)}
+                aria-label="Close driver preview"
+                className="absolute right-3 top-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#66707d] transition-colors hover:bg-[#efe9dc] hover:text-[#0f1c2d]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
+              <div className="flex items-center gap-3 pr-7">
+                {/* Left: Circular driver photo with amber/navy ring and fallback initials */}
+                <DriverAvatar name={selectedBid.driverName} avatarUrl={selectedBid.avatarUrl} />
+
+                {/* Middle: Driver name, vehicle reg #, star rating */}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[15px] font-semibold leading-tight text-[#0f1c2d]">
+                    {selectedBid.driverName}
+                  </p>
+                  <p className="mt-1 font-mono text-[11.5px] font-medium tracking-[0.02em] text-[#5c6572] tabular-nums">
+                    {selectedBid.vehicleNumber}
+                  </p>
+                  <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#fdf3dc] px-2 py-0.5 text-[11px] font-semibold text-[#9e680a] tabular-nums">
+                    <Star className="h-3 w-3 fill-[#e2a83d] text-[#e2a83d]" aria-hidden="true" />
+                    <span>{selectedBid.rating.toFixed(1)}</span>
+                  </div>
+                </div>
+
+                {/* Right: Prominent quoted fare & pickup ETA */}
+                <div className="shrink-0 text-right">
+                  <p className="text-[22px] font-bold leading-none tracking-[-0.03em] text-[#0f1c2d] tabular-nums">
+                    {formatRupees(selectedBid.farePaise)}
+                  </p>
+                  <p className="mt-1.5 text-[11.5px] font-medium text-[#5c6572] tabular-nums">
+                    {selectedBid.etaMin} min away
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isConfirming}
+                onClick={handleConfirmDriver}
+                className="mt-3.5 inline-flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-[13px] bg-[#0f1c2d] text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_8px_18px_-8px_rgba(15,28,45,0.45)] transition-[transform,background-color,opacity] duration-150 hover:bg-[#18293f] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                <span>{isConfirming ? 'Confirming…' : 'Confirm Driver'}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Confirmed Driver / Arriving state */}
+          {ridePhase === 'confirmed' && confirmedBid && (
+            <div
+              className="anim-card-slide-up absolute inset-x-3 z-[495] rounded-[22px] border border-[#e6e0d4] bg-white/98 p-4 shadow-[0_20px_44px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md"
+              style={{ bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ebf6ef] px-2.5 py-1 text-[11.5px] font-semibold text-[#1b7a43]">
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Driver Confirmed</span>
+                </span>
+                <span className="text-[12.5px] font-semibold text-[#0f1c2d] tabular-nums">
+                  Arriving in ~{confirmedBid.etaMin} min
+                </span>
+              </div>
+
+              <div className="mt-3.5 flex items-center gap-3 border-t border-[#f0ebe1] pt-3.5">
+                <DriverAvatar
+                  name={confirmedBid.driverName}
+                  avatarUrl={confirmedBid.avatarUrl}
+                  size="sm"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14.5px] font-semibold text-[#0f1c2d]">
+                    {confirmedBid.driverName}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[11.5px] text-[#5c6572] tabular-nums">
+                    {confirmedBid.vehicleNumber} · ★ {confirmedBid.rating.toFixed(1)}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-[20px] font-bold leading-none text-[#0f1c2d] tabular-nums">
+                    {formatRupees(confirmedBid.farePaise)}
+                  </p>
+                  <p className="mt-1 text-[10.5px] font-medium text-[#7c8594]">Agreed fare</p>
+                </div>
+              </div>
+
+              {pickupNote.trim() && (
+                <div className="mt-3 flex items-center gap-2 rounded-[10px] bg-[#faf8f3] px-3 py-2 text-[12px] text-[#5c6572]">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-[#9e680a]" aria-hidden="true" />
+                  <span className="truncate">Pickup note: {pickupNote.trim()}</span>
+                </div>
+              )}
+
+              <div className="mt-3.5 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleExitToRoutePreview}
+                  className="inline-flex h-[42px] flex-1 cursor-pointer items-center justify-center rounded-[12px] border border-[#e6e0d4] bg-[#faf8f3] text-[13px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
+                >
+                  Cancel ride
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetAfterRide}
+                  className="inline-flex h-[42px] flex-[1.3] cursor-pointer items-center justify-center rounded-[12px] bg-[#0f1c2d] text-[13px] font-semibold text-[#fcfaf4] transition-transform active:scale-[0.985]"
+                >
+                  New ride
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Cancel Request tiny confirmation modal */}
+          {showCancelConfirm && (
+            <div className="absolute inset-0 z-[560] flex items-center justify-center bg-[#0f1c2d]/32 px-5 backdrop-blur-[2px]">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="cancel-request-title"
+                className="anim-screen-in w-full max-w-[300px] rounded-[20px] border border-[#e6e0d4] bg-white p-5 shadow-[0_24px_50px_-14px_rgba(15,28,45,0.42)]"
+              >
+                <h3
+                  id="cancel-request-title"
+                  className="text-[16px] font-semibold tracking-[-0.015em] text-[#0f1c2d]"
+                >
+                  Cancel ride request?
+                </h3>
+                <p className="mt-1.5 text-[12.5px] leading-[1.45] text-[#66707d]">
+                  Your pickup, destination, and note will stay saved so you can retry anytime.
+                </p>
+                <div className="mt-4 flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowCancelConfirm(false)}
+                    className="inline-flex h-[42px] flex-1 cursor-pointer items-center justify-center rounded-[12px] border border-[#e6e0d4] bg-[#faf8f3] text-[13px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
+                  >
+                    Keep waiting
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExitToRoutePreview}
+                    className="inline-flex h-[42px] flex-1 cursor-pointer items-center justify-center rounded-[12px] bg-[#0f1c2d] text-[13px] font-semibold text-[#fcfaf4] transition-transform active:scale-[0.98]"
+                  >
+                    Cancel
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -934,7 +1889,8 @@ export function CustomerDashboard({
         </div>
       )}
 
-      {/* 3-Tab Bottom Navigation */}
+      {/* 3-Tab Bottom Navigation (hidden during focused live bidding / confirmed states) */}
+      {ridePhase === 'idle' && (
       <nav
         aria-label="Primary navigation"
         className="relative z-[550] grid shrink-0 grid-cols-3 border-t border-[#e9e3d7] bg-white/98 px-2 pt-2 backdrop-blur-md"
@@ -981,6 +1937,7 @@ export function CustomerDashboard({
           );
         })}
       </nav>
+      )}
     </div>
   );
 }

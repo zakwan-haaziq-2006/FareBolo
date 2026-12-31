@@ -2126,65 +2126,101 @@ export function CustomerDashboard({
             </div>
           )}
 
-          {/* C9 — Review & Confirm Driver (blue track Auto -> Pickup, NO OTP yet) */}
+          {/* C9 — Review & Confirm Driver (sculpted dome arch unified with C8) */}
           {ridePhase === 'review' && reviewBid && (
             <div
-              className="anim-card-slide-up absolute inset-x-3 z-[495] rounded-[24px] border border-[#e6e0d4] bg-white/98 px-4 pb-4 pt-5 shadow-[0_22px_46px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md"
-              style={{ bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
+              className="anim-card-slide-up absolute inset-x-0 bottom-0 z-[495]"
               role="region"
               aria-label={`Review driver ${reviewBid.driverName}`}
             >
-              {/* Overlapping circular driver photo (top-left edge per sketch) */}
-              <div className="flex items-end justify-between gap-3">
-                <div className="flex items-end gap-3">
-                  <div className="-mt-11 shrink-0 rounded-full bg-white p-1 shadow-[0_8px_20px_-8px_rgba(15,28,45,0.28)]">
-                    <DriverAvatar name={reviewBid.driverName} avatarUrl={reviewBid.avatarUrl} />
+              <div className="relative pt-[46px]">
+                {/* Sculpted dome arch rising seamlessly out of top-left of card */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-4 top-0 z-10 h-[92px] w-[92px] rounded-full border border-[#e6e0d4] bg-white shadow-[0_-10px_28px_-12px_rgba(15,28,45,0.22)]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-[22px] top-[6px] z-20 h-[80px] w-[80px] rounded-full border-t-2 border-[#e2a83d]/45"
+                />
+
+                <div
+                  className="relative z-10 rounded-t-[26px] border-t border-[#e6e0d4] bg-white/98 px-5 pt-3.5 shadow-[0_-14px_40px_-14px_rgba(15,28,45,0.26)] backdrop-blur-md"
+                  style={{ paddingBottom: 'max(1.125rem, env(safe-area-inset-bottom))' }}
+                >
+                  {/* Seamless bridge mask blending dome base into card edge */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-[1px] left-[17px] h-[16px] w-[90px] bg-white"
+                  />
+
+                  {/* Circular avatar nestled inside the arch */}
+                  <div className="absolute -top-[34px] left-[28px] z-20 rounded-full bg-white shadow-[0_10px_22px_-8px_rgba(15,28,45,0.28)]">
+                    <DriverAvatar
+                      name={reviewBid.driverName}
+                      avatarUrl={reviewBid.avatarUrl}
+                      size="lg"
+                    />
                   </div>
-                  <div className="min-w-0 pb-0.5">
-                    <p className="truncate text-[15.5px] font-semibold leading-tight text-[#0f1c2d]">
+
+                  {/* Full driver name beside the dome */}
+                  <div className="flex min-h-[38px] items-center pl-[94px]">
+                    <p className="text-[20px] font-bold leading-tight tracking-[-0.025em] text-[#0f1c2d]">
                       {reviewBid.driverName}
                     </p>
-                    <p className="mt-1 font-mono text-[11.5px] font-medium tracking-[0.02em] text-[#5c6572] tabular-nums">
-                      {reviewBid.vehicleNumber}
-                    </p>
+                  </div>
+
+                  {/* Rating + Vehicle on left, Fare + Arrival ETA on right */}
+                  <div className="mt-3.5 flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#fdf3dc] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#9e680a] tabular-nums">
+                        <Star
+                          className="h-3 w-3 fill-[#e2a83d] text-[#e2a83d]"
+                          aria-hidden="true"
+                        />
+                        <span>{reviewBid.rating.toFixed(1)}</span>
+                      </span>
+                      <span className="rounded-md bg-[#f5f3ee] px-2 py-0.5 font-mono text-[11.5px] font-semibold tracking-[0.03em] text-[#3d4756] tabular-nums">
+                        {reviewBid.vehicleNumber}
+                      </span>
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      <p className="text-[22px] font-bold leading-none tracking-[-0.03em] text-[#0f1c2d] tabular-nums">
+                        {formatRupees(reviewBid.farePaise)}
+                      </p>
+                      <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#1d4ed8] tabular-nums">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#2563eb]" aria-hidden="true" />
+                        <span>Arrives in {remainingEtaMin} min</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Centered pill CTA + subtle back action */}
+                  <div className="mt-4 flex flex-col items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isConfirming}
+                      onClick={handleConfirmDriver}
+                      className="inline-flex h-[46px] w-[78%] max-w-[260px] cursor-pointer items-center justify-center gap-2 rounded-full bg-[#0f1c2d] px-6 text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_10px_22px_-8px_rgba(15,28,45,0.48)] transition-[transform,background-color,opacity] duration-150 hover:bg-[#192b43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e2a83d] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-70"
+                    >
+                      <span>{isConfirming ? 'Confirming…' : 'Confirm Driver'}</span>
+                      {!isConfirming && (
+                        <ChevronRight
+                          className="h-4 w-4 stroke-[2.4] text-[#e2a83d]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBackToBids}
+                      className="inline-flex h-[32px] cursor-pointer items-center justify-center rounded-full px-4 text-[12.5px] font-medium text-[#5c6572] transition-colors hover:bg-[#faf8f3] hover:text-[#0f1c2d]"
+                    >
+                      Back to Bids
+                    </button>
                   </div>
                 </div>
-
-                <div className="shrink-0 pb-0.5 text-right">
-                  <p className="text-[23px] font-bold leading-none tracking-[-0.03em] text-[#0f1c2d] tabular-nums">
-                    {formatRupees(reviewBid.farePaise)}
-                  </p>
-                  <p className="mt-1 text-[11px] font-medium text-[#7c8594]">Agreed fare</p>
-                </div>
-              </div>
-
-              <div className="mt-3.5 flex items-center justify-between border-t border-[#f0ebe1] pt-3 text-[12.5px]">
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#fdf3dc] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#9e680a] tabular-nums">
-                  <Star className="h-3 w-3 fill-[#e2a83d] text-[#e2a83d]" aria-hidden="true" />
-                  <span>{reviewBid.rating.toFixed(1)}</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-medium text-[#1d4ed8] tabular-nums">
-                  <span className="h-2 w-2 rounded-full bg-[#2563eb]" aria-hidden="true" />
-                  <span>Arrives in {remainingEtaMin} min</span>
-                </span>
-              </div>
-
-              <div className="mt-3.5 flex flex-col gap-2">
-                <button
-                  type="button"
-                  disabled={isConfirming}
-                  onClick={handleConfirmDriver}
-                  className="inline-flex h-[46px] w-full cursor-pointer items-center justify-center rounded-[13px] bg-[#0f1c2d] text-[14.5px] font-semibold tracking-[-0.01em] text-[#fcfaf4] shadow-[0_8px_18px_-8px_rgba(15,28,45,0.45)] transition-[transform,background-color,opacity] duration-150 hover:bg-[#18293f] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-70"
-                >
-                  {isConfirming ? 'Confirming…' : 'Confirm Driver'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBackToBids}
-                  className="inline-flex h-[34px] w-full cursor-pointer items-center justify-center rounded-[10px] text-[12.5px] font-medium text-[#5c6572] transition-colors hover:bg-[#faf8f3] hover:text-[#0f1c2d]"
-                >
-                  Back to Bids
-                </button>
               </div>
             </div>
           )}
@@ -2192,16 +2228,20 @@ export function CustomerDashboard({
           {/* C10 + C11 — Unified Continuous Live Tracking Card (collapsible ⌄ / ⌃ arrow) */}
           {(ridePhase === 'arriving' || ridePhase === 'in_progress') && confirmedBid && (
             <div
-              className={`anim-card-slide-up absolute inset-x-3 z-[495] rounded-[22px] border border-[#e6e0d4] bg-white/98 shadow-[0_20px_44px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md transition-[padding] duration-200 ${
-                isCardCollapsed ? 'px-3.5 py-2.5' : 'px-4 pb-4 pt-4'
+              className={`anim-card-slide-up absolute z-[495] ${
+                isCardCollapsed ? 'inset-x-3' : 'inset-x-0 bottom-0'
               }`}
-              style={{ bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
+              style={
+                isCardCollapsed
+                  ? { bottom: 'max(0.875rem, env(safe-area-inset-bottom))' }
+                  : undefined
+              }
               role="region"
               aria-label={ridePhase === 'arriving' ? 'Driver arriving' : 'Trip in progress'}
             >
               {isCardCollapsed ? (
                 /* Collapsed slim bottom bar for full-screen live map viewing */
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2.5 rounded-[22px] border border-[#e6e0d4] bg-white/98 px-3.5 py-2.5 shadow-[0_20px_44px_-14px_rgba(15,28,45,0.34)] backdrop-blur-md">
                   <DriverAvatar
                     name={confirmedBid.driverName}
                     avatarUrl={confirmedBid.avatarUrl}
@@ -2236,33 +2276,70 @@ export function CustomerDashboard({
                   </button>
                 </div>
               ) : (
-                /* Expanded live-tracking card */
-                <>
-                  <div className="flex items-end justify-between gap-2.5">
-                    <div className="flex min-w-0 items-end gap-3">
-                      <div className="-mt-10 shrink-0 rounded-full bg-white p-1 shadow-[0_8px_20px_-8px_rgba(15,28,45,0.28)]">
-                        <DriverAvatar
-                          name={confirmedBid.driverName}
-                          avatarUrl={confirmedBid.avatarUrl}
-                          size="sm"
-                        />
-                      </div>
-                      <div className="min-w-0 pb-0.5">
-                        <p className="truncate text-[14.5px] font-semibold leading-tight text-[#0f1c2d]">
-                          {confirmedBid.driverName}
-                        </p>
-                        <p className="mt-0.5 font-mono text-[11.5px] text-[#5c6572] tabular-nums">
-                          {confirmedBid.vehicleNumber} · ★ {confirmedBid.rating.toFixed(1)}
-                        </p>
-                      </div>
+                /* Expanded live-tracking card — sculpted dome arch unified with C8 & C9 */
+                <div className="relative pt-[46px]">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-4 top-0 z-10 h-[92px] w-[92px] rounded-full border border-[#e6e0d4] bg-white shadow-[0_-10px_28px_-12px_rgba(15,28,45,0.22)]"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-[22px] top-[6px] z-20 h-[80px] w-[80px] rounded-full border-t-2 border-[#e2a83d]/45"
+                  />
+
+                  <div
+                    className="relative z-10 rounded-t-[26px] border-t border-[#e6e0d4] bg-white/98 px-5 pt-3.5 shadow-[0_-14px_40px_-14px_rgba(15,28,45,0.26)] backdrop-blur-md"
+                    style={{ paddingBottom: 'max(1.125rem, env(safe-area-inset-bottom))' }}
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-[1px] left-[17px] h-[16px] w-[90px] bg-white"
+                    />
+
+                    <div className="absolute -top-[34px] left-[28px] z-20 rounded-full bg-white shadow-[0_10px_22px_-8px_rgba(15,28,45,0.28)]">
+                      <DriverAvatar
+                        name={confirmedBid.driverName}
+                        avatarUrl={confirmedBid.avatarUrl}
+                        size="lg"
+                      />
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2 pb-0.5">
-                      <div className="text-right">
-                        <p className="text-[19px] font-bold leading-none text-[#0f1c2d] tabular-nums">
+                    <button
+                      type="button"
+                      onClick={() => setIsCardCollapsed(true)}
+                      aria-label="Hide driver details"
+                      className="absolute right-4 top-3.5 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#0f1c2d] transition-colors hover:bg-[#efe9dc]"
+                    >
+                      <ChevronDown className="h-[18px] w-[18px]" aria-hidden="true" />
+                    </button>
+
+                    {/* Full driver name beside the dome */}
+                    <div className="flex min-h-[38px] items-center pl-[94px] pr-10">
+                      <p className="text-[20px] font-bold leading-tight tracking-[-0.025em] text-[#0f1c2d]">
+                        {confirmedBid.driverName}
+                      </p>
+                    </div>
+
+                    {/* Rating + Vehicle on left, Fare + Live ETA on right */}
+                    <div className="mt-3 flex items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#fdf3dc] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#9e680a] tabular-nums">
+                          <Star
+                            className="h-3 w-3 fill-[#e2a83d] text-[#e2a83d]"
+                            aria-hidden="true"
+                          />
+                          <span>{confirmedBid.rating.toFixed(1)}</span>
+                        </span>
+                        <span className="rounded-md bg-[#f5f3ee] px-2 py-0.5 font-mono text-[11.5px] font-semibold tracking-[0.03em] text-[#3d4756] tabular-nums">
+                          {confirmedBid.vehicleNumber}
+                        </span>
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        <p className="text-[21px] font-bold leading-none tracking-[-0.03em] text-[#0f1c2d] tabular-nums">
                           {formatRupees(confirmedBid.farePaise)}
                         </p>
-                        <p className="mt-1 text-[10.5px] font-medium text-[#1d4ed8] tabular-nums">
+                        <p className="mt-1 text-[11px] font-medium text-[#1d4ed8] tabular-nums">
                           {remainingEtaMin === 0
                             ? ridePhase === 'arriving'
                               ? 'At pickup'
@@ -2272,82 +2349,78 @@ export function CustomerDashboard({
                               : `${remainingEtaMin} min left`}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsCardCollapsed(true)}
-                        aria-label="Hide driver details"
-                        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#faf8f3] text-[#0f1c2d] transition-colors hover:bg-[#efe9dc]"
-                      >
-                        <ChevronDown className="h-[18px] w-[18px]" aria-hidden="true" />
-                      </button>
                     </div>
-                  </div>
 
-                  {/* OTP Block — STRICTLY visible ONLY in Phase 1 (arriving) */}
-                  {ridePhase === 'arriving' && rideOtp && (
-                    <div className="mt-3 rounded-[14px] border border-[#e2a83d]/70 bg-[#fdf3dc] px-3.5 py-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#9e680a]">
-                          Ride-start OTP
-                        </span>
-                        <span className="font-mono text-[19px] font-bold tracking-[0.22em] text-[#0f1c2d] tabular-nums">
-                          {rideOtp}
-                        </span>
+                    {/* OTP Block — STRICTLY visible ONLY in Phase 1 (arriving) */}
+                    {ridePhase === 'arriving' && rideOtp && (
+                      <div className="mt-3 rounded-[14px] border border-[#e2a83d]/70 bg-[#fdf3dc] px-3.5 py-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#9e680a]">
+                            Ride-start OTP
+                          </span>
+                          <span className="font-mono text-[19px] font-bold tracking-[0.22em] text-[#0f1c2d] tabular-nums">
+                            {rideOtp}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] leading-snug text-[#7c5308]">
+                          Share this OTP with your driver to start · Also sent via App / WhatsApp / SMS
+                        </p>
                       </div>
-                      <p className="mt-1 text-[11px] leading-snug text-[#7c5308]">
-                        Share this OTP with your driver to start · Also sent via App / WhatsApp / SMS
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Quick Actions Row */}
-                  <div className="mt-3 grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => showToast(`Calling ${confirmedBid.driverName}…`)}
-                      className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
-                    >
-                      <Phone className="h-3.5 w-3.5 text-[#5c6572]" aria-hidden="true" />
-                      <span>Call</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => showToast('Live trip link copied to share')}
-                      className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
-                    >
-                      <Share2 className="h-3.5 w-3.5 text-[#5c6572]" aria-hidden="true" />
-                      <span>Share</span>
-                    </button>
-                    {ridePhase === 'arriving' ? (
-                      <button
-                        type="button"
-                        onClick={() => setShowCancelConfirm(true)}
-                        className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#b42318] transition-colors hover:bg-[#fef3f2]"
-                      >
-                        <X className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Cancel</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setShowSosConfirm(true)}
-                        className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#fecdca] bg-[#fef3f2] text-[12px] font-semibold text-[#b42318] transition-colors hover:bg-[#fee4e2]"
-                      >
-                        <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>SOS</span>
-                      </button>
                     )}
-                  </div>
 
-                  {/* Prototype phase advance trigger */}
-                  <button
-                    type="button"
-                    onClick={ridePhase === 'arriving' ? handleStartRide : handleCompleteRide}
-                    className="mt-2.5 inline-flex h-[42px] w-full cursor-pointer items-center justify-center rounded-[12px] bg-[#0f1c2d] text-[13.5px] font-semibold text-[#fcfaf4] transition-[transform,background-color] duration-150 hover:bg-[#18293f] active:scale-[0.985]"
-                  >
-                    {ridePhase === 'arriving' ? 'OTP Verified · Start Ride' : 'Complete Ride'}
-                  </button>
-                </>
+                    {/* Quick Actions Row */}
+                    <div className="mt-3 grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => showToast(`Calling ${confirmedBid.driverName}…`)}
+                        className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
+                      >
+                        <Phone className="h-3.5 w-3.5 text-[#5c6572]" aria-hidden="true" />
+                        <span>Call</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => showToast('Live trip link copied to share')}
+                        className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#0f1c2d] transition-colors hover:bg-[#f2ece0]"
+                      >
+                        <Share2 className="h-3.5 w-3.5 text-[#5c6572]" aria-hidden="true" />
+                        <span>Share</span>
+                      </button>
+                      {ridePhase === 'arriving' ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowCancelConfirm(true)}
+                          className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#e6e0d4] bg-[#faf8f3] text-[12px] font-medium text-[#b42318] transition-colors hover:bg-[#fef3f2]"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Cancel</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowSosConfirm(true)}
+                          className="inline-flex h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#fecdca] bg-[#fef3f2] text-[12px] font-semibold text-[#b42318] transition-colors hover:bg-[#fee4e2]"
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>SOS</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Centered sleek pill phase advance CTA */}
+                    <div className="mt-3 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={ridePhase === 'arriving' ? handleStartRide : handleCompleteRide}
+                        className="inline-flex h-[44px] w-[82%] max-w-[270px] cursor-pointer items-center justify-center gap-2 rounded-full bg-[#0f1c2d] px-6 text-[13.5px] font-semibold text-[#fcfaf4] shadow-[0_10px_22px_-8px_rgba(15,28,45,0.45)] transition-[transform,background-color] duration-150 hover:bg-[#192b43] active:scale-[0.98]"
+                      >
+                        <span>
+                          {ridePhase === 'arriving' ? 'OTP Verified · Start Ride' : 'Complete Ride'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
               )}
             </div>
           )}
